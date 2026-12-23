@@ -9,6 +9,7 @@ import {
   deleteVideoBlob,
   deleteVideoChunks,
   getVideoBlob,
+  getSession,
   getVideoChunks,
   listSummaries,
   listVideoKeys,
@@ -54,18 +55,57 @@ async function readOpfs(name: string): Promise<File | null> {
   return null
 }
 
+/**
+ * The recordings of this app that were written to OPFS: what sessions say of
+ * them is the only proof that a file of the shared directory is tok's. One kept
+ * in IndexedDB says nothing of a file there with the same name.
+ */
+async function opfsRecordings(): Promise<Set<string>> {
+  const filmed = (await listSummaries()).filter((s) => s.videoFiles.length > 0)
+  const sessions = await Promise.all(filmed.map((s) => getSession(s.id)))
+  const refs = sessions.flatMap((s) => s?.videos ?? [])
+  return new Set(refs.filter((v) => v.store === 'opfs').map((v) => v.file))
+}
+
+/**
+ * Removes a recording written to OPFS: from this app's directory, else from
+ * the shared one. Never both: moved to the first, it is no longer in the
+ * second, where a file of that name would be another app's.
+ */
+async function removeOpfs(name: string): Promise<void> {
+  for (const dirName of [DIR, LEGACY_DIR]) {
+    try {
+      const dir = await recordingsDir(dirName)
+      if (!dir) continue
+      await dir.removeEntry(name)
+      return
+    } catch (error) {
+      // Any other refusal (locked by a recording) means it is there: look no further.
+      if ((error as DOMException).name !== 'NotFoundError') return
+    }
+  }
+}
+
 type Movable = FileSystemFileHandle & { move?: (to: FileSystemDirectoryHandle) => Promise<void> }
+
+const hasFile = (dir: FileSystemDirectoryHandle, name: string): Promise<boolean> =>
+  dir.getFileHandle(name).then(
+    () => true,
+    () => false,
+  )
 
 /**
  * Moves the recordings sessions point to out of the legacy directory, where the
  * browser can move files. Where it cannot they stay, and are read from there.
  */
-async function moveLegacyRecordings(keep: ReadonlySet<string>): Promise<void> {
+async function moveLegacyRecordings(): Promise<void> {
   const legacy = await recordingsDir(LEGACY_DIR)
   const dir = legacy && (await recordingsDir())
   if (!legacy || !dir) return
-  for (const name of keep) {
+  for (const name of await opfsRecordings()) {
     try {
+      // Already moved: a file still there is not ours.
+      if (await hasFile(dir, name)) continue
       const handle = (await legacy.getFileHandle(name)) as Movable
       if (!handle.move) return
       await handle.move(dir)
@@ -177,13 +217,7 @@ export async function deleteVideo(ref: VideoRef): Promise<void> {
     await Promise.all([deleteVideoBlob(ref.file), deleteVideoChunks(ref.file)])
     return
   }
-  for (const dirName of [DIR, LEGACY_DIR]) {
-    try {
-      await (await recordingsDir(dirName))?.removeEntry(ref.file)
-    } catch {
-      // Already gone.
-    }
-  }
+  await removeOpfs(ref.file)
 }
 
 /** A file written to this recently may be a recording still going: left alone. */
@@ -222,7 +256,7 @@ export async function pruneRecordings(keep: ReadonlySet<string>): Promise<number
 /** At launch: the recordings a crash or a closed tab left with no session. */
 export async function pruneOrphanRecordings(): Promise<number> {
   const keep = new Set((await listSummaries()).flatMap((s) => s.videoFiles))
-  await moveLegacyRecordings(keep)
+  await moveLegacyRecordings()
   return pruneRecordings(keep)
 }
 
@@ -232,15 +266,8 @@ export async function pruneOrphanRecordings(): Promise<number> {
  * files are this app's.
  */
 export async function clearVideos(): Promise<void> {
-  const legacy = await recordingsDir(LEGACY_DIR)
-  if (legacy) {
-    for (const name of new Set((await listSummaries()).flatMap((s) => s.videoFiles))) {
-      try {
-        await legacy.removeEntry(name)
-      } catch {
-        // Not there.
-      }
-    }
+  if (await recordingsDir(LEGACY_DIR)) {
+    for (const name of await opfsRecordings()) await removeOpfs(name)
   }
   try {
     const root = await navigator.storage?.getDirectory?.()

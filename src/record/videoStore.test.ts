@@ -229,3 +229,29 @@ test('a recording left in the legacy directory is still read, deleted and wiped'
     vi.unstubAllGlobals()
   }
 })
+
+test("a file of the shared directory is another app's unless a session wrote it there", async () => {
+  const dirs = fakeOpfs({ recordings: ['film.mp4', 'moved.mp4'], 'tok-recordings': ['moved.mp4'] })
+  try {
+    await saveSession({
+      id: 's',
+      sportId: 'beach-rackets',
+      mode: 'rally',
+      startedAt: 1,
+      endedAt: 2,
+      sensors: ['manual'],
+      rallies: [],
+      match: null,
+      // One in IndexedDB, one that tok has moved to its own directory.
+      videos: [ref('film.mp4', 'video/mp4'), { ...ref('moved.mp4', 'video/mp4'), store: 'opfs' }],
+    })
+    await pruneOrphanRecordings()
+    expect([...dirs.get('recordings')!]).toEqual(['film.mp4', 'moved.mp4'])
+    await deleteVideo({ ...ref('moved.mp4', 'video/mp4'), store: 'opfs' })
+    expect([...dirs.get('recordings')!]).toEqual(['film.mp4', 'moved.mp4'])
+    await clearVideos()
+    expect(dirs.get('recordings')!.has('film.mp4')).toBe(true)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
