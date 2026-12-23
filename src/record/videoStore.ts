@@ -17,6 +17,7 @@ import {
   type VideoChunkRecord,
   type VideoRef,
 } from '../store/db.ts'
+import { heldSessions } from './hold.ts'
 
 // The OPFS root belongs to the whole origin, and maxgfr.github.io serves many
 // apps: the directory carries the app's name. Earlier versions wrote to a
@@ -269,14 +270,18 @@ const FRESH_MS = 60_000
 
 /**
  * Removes recordings no session points to any more: what a crash or a closed
- * tab left behind. `keep`: the files sessions refer to.
+ * tab left behind. `keep`: the files sessions refer to. Those of a session held
+ * by a tab (hold.ts) stay too.
  */
 export async function pruneRecordings(keep: ReadonlySet<string>): Promise<number> {
   let removed = 0
+  // Named after their session: `<id>-<part>.<ext>`.
+  const held = await heldSessions()
+  const wanted = (name: string) => keep.has(name) || held.some((id) => name.startsWith(`${id}-`))
   const dir = await recordingsDir()
   if (dir) {
     for await (const [name, handle] of dir.entries()) {
-      if (keep.has(name) || handle.kind !== 'file') continue
+      if (wanted(name) || handle.kind !== 'file') continue
       try {
         const file = await (handle as FileSystemFileHandle).getFile()
         if (Date.now() - file.lastModified < FRESH_MS) continue
@@ -288,7 +293,7 @@ export async function pruneRecordings(keep: ReadonlySet<string>): Promise<number
     }
   }
   for (const name of await listVideoKeys()) {
-    if (keep.has(name)) continue
+    if (wanted(name)) continue
     const latest = Math.max(0, ...(await getVideoChunks(name)).map((c) => c.at))
     if (Date.now() - latest < FRESH_MS) continue
     await Promise.all([deleteVideoBlob(name), deleteVideoChunks(name)])

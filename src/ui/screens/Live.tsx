@@ -17,6 +17,7 @@ import { maskTouches } from '../../device/selfNoise.ts'
 import { useWakeLock } from '../../device/wakeLock.ts'
 import { useCoach } from '../hooks/useCoach.ts'
 import { sport } from '../../engine/sports.ts'
+import { holdRecordings } from '../../record/hold.ts'
 import { encodeWav } from '../../record/wav.ts'
 import { download } from '../download.ts'
 import { localDay } from '../format.ts'
@@ -214,6 +215,9 @@ export function Live({ config: initial, onThrownAway }: Props) {
   }, [auto])
   useWakeLock()
   useCoach(config, session)
+
+  // Filmed before the first rally, a part is in no saved session yet: another tab must not clean it away.
+  useEffect(() => holdRecordings(session.id), [session.id])
 
   // Every way out of this screen closes the session and keeps its videos:
   // End, but also a back gesture or another tab in the app.

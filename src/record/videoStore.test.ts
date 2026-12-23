@@ -3,6 +3,8 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { clearAll, getVideoChunks, listVideoKeys, saveSession } from '../store/db.ts'
+import { fakeLocks } from '../test/locks.ts'
+import { holdRecordings } from './hold.ts'
 import {
   clearVideos,
   deleteVideo,
@@ -121,6 +123,21 @@ test('the cleanup removes recordings no session points to, and keeps the others'
   await recordedLongAgo(['kept.webm', 'lost.webm'])
   expect(await pruneRecordings(new Set(['kept.webm']))).toBe(1)
   expect(await listVideoKeys()).toEqual(['kept.webm'])
+})
+
+test('the recordings of a session a tab still holds are not cleaned away', async () => {
+  await recordedLongAgo(['thrown-1.webm', 'other-1.webm'])
+  vi.stubGlobal('navigator', { locks: fakeLocks() })
+  try {
+    const release = holdRecordings('thrown')
+    expect(await pruneOrphanRecordings()).toBe(1)
+    expect(await listVideoKeys()).toEqual(['thrown-1.webm'])
+    release()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(await pruneOrphanRecordings()).toBe(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 test('a recording written to a moment ago may still be going: the cleanup leaves it', async () => {

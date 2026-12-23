@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { BottomNav } from './components/BottomNav.tsx'
 import { ScreenBoundary } from './components/ScreenBoundary.tsx'
 import { UpdatePrompt } from './components/UpdatePrompt.tsx'
+import { holdRecordings } from '../record/hold.ts'
 import { saveSession } from '../store/db.ts'
 import type { LiveConfig } from './config.ts'
 import { plural } from './format.ts'
@@ -56,6 +57,9 @@ export function App() {
       )
     }
   }, [thrown, route.name])
+
+  // Meanwhile no other tab may clean its recordings away.
+  useEffect(() => (thrown ? holdRecordings(thrown.session.id) : undefined), [thrown])
 
   // A reload (or a link) on the live screen goes back to setup rather than guessing.
   const lostSession = route.name === 'live' && !config

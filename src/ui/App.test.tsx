@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test } from 'vitest'
 import { clearSelfNoise, isSelfNoise } from '../device/selfNoise.ts'
 import { clearAll, listSessions, saveSession, setSetting } from '../store/db.ts'
+import { fakeLocks } from '../test/locks.ts'
 import { App } from './App.tsx'
 
 beforeEach(async () => {
@@ -245,6 +246,28 @@ test('a session ended with "Don\'t save" by mistake comes back with Undo', async
   await user.click(screen.getByRole('button', { name: 'Undo' }))
   await screen.findByRole('heading', { name: 'Table tennis' })
   expect((await listSessions()).map((s) => s.rallies[0]?.hits.length)).toEqual([2])
+})
+
+test('while a session can be brought back, no other tab may clean its film away', async () => {
+  const locks = fakeLocks()
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
+  const held = async () => (await locks.query()).held.map((l) => l.name)
+  try {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /start table tennis/i }))
+    await user.click(await screen.findByRole('button', { name: /add a hit/i }))
+    await user.click(screen.getByRole('button', { name: /end session/i }))
+    await user.click(screen.getByRole('button', { name: "Don't save" }))
+    await screen.findByText(/session not saved/i)
+    // The live screen is gone: it is the offer that holds it.
+    await waitFor(async () => expect(await held()).toHaveLength(1))
+    expect((await held())[0]).toMatch(/^tok-film:/)
+    await user.click(screen.getByRole('link', { name: 'History' }))
+    await waitFor(async () => expect(await held()).toEqual([]))
+  } finally {
+    Reflect.deleteProperty(navigator, 'locks')
+  }
 })
 
 test('the offer to bring a session back goes with the setup screen', async () => {
