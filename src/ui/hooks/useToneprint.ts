@@ -70,7 +70,8 @@ export function useToneprint(sportId: SportId, { soundsPerHit, setLearner }: Opt
     (next: Toneprint) => {
       latest.current = next
       setLoaded((l) => ({ sportId, model: next, filter: l?.sportId === sportId ? l.filter : true }))
-      void saveToneprint(sportId, next)
+      // Refused by the storage: known for this session at least.
+      saveToneprint(sportId, next).catch(() => {})
     },
     [sportId],
   )
@@ -105,7 +106,7 @@ export function useToneprint(sportId: SportId, { soundsPerHit, setLearner }: Opt
   const setFilter = useCallback(
     (on: boolean) => {
       setLoaded((l) => ({ sportId, model: l?.sportId === sportId ? l.model : null, filter: on }))
-      void saveToneFilter(sportId, on)
+      saveToneFilter(sportId, on).catch(() => {})
     },
     [sportId],
   )

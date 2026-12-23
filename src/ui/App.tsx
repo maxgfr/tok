@@ -3,11 +3,12 @@ import { BottomNav } from './components/BottomNav.tsx'
 import { ScreenBoundary } from './components/ScreenBoundary.tsx'
 import { UpdatePrompt } from './components/UpdatePrompt.tsx'
 import { holdRecordings } from '../record/hold.ts'
-import { saveSession } from '../store/db.ts'
+import { saveSession, type VideoRef } from '../store/db.ts'
 import type { LiveConfig } from './config.ts'
 import { plural } from './format.ts'
 import { go, useRoute } from './router.ts'
 import { Home } from './screens/Home.tsx'
+import type { SessionNotSaved } from './hooks/useLiveSession.ts'
 import type { ThrownAway } from './screens/Live.tsx'
 
 // Home opens the app; every other screen loads when first visited.
@@ -52,14 +53,22 @@ export function App() {
     else if (offered.current) {
       // Not wanted back. If tok is closed before this, the next launch clears the recordings.
       setThrown(null)
-      void import('../record/videoStore.ts').then(({ deleteVideo }) =>
-        Promise.all(thrown.videos.map(deleteVideo)),
-      )
+      dropVideos(thrown.videos)
     }
   }, [thrown, route.name])
 
   // Meanwhile no other tab may clean its recordings away.
   useEffect(() => (thrown ? holdRecordings(thrown.session.id) : undefined), [thrown])
+
+  // Sessions left without End that the storage refused: they and their recordings wait here, on
+  // any screen, for another try.
+  const [unsaved, setUnsaved] = useState<SessionNotSaved[]>([])
+  useEffect(() => {
+    const releases = unsaved.map(({ session }) => holdRecordings(session.id))
+    return () => {
+      for (const release of releases) release()
+    }
+  }, [unsaved])
 
   // A reload (or a link) on the live screen goes back to setup rather than guessing.
   const lostSession = route.name === 'live' && !config
@@ -72,7 +81,12 @@ export function App() {
     return (
       <ScreenBoundary>
         <Suspense fallback={<div className="fixed inset-0 bg-slate" />}>
-          <Live key={JSON.stringify(config)} config={config} onThrownAway={setThrown} />
+          <Live
+            key={JSON.stringify(config)}
+            config={config}
+            onThrownAway={setThrown}
+            onNotSaved={(failure) => setUnsaved((all) => [...all, failure])}
+          />
         </Suspense>
       </ScreenBoundary>
     )
@@ -95,9 +109,66 @@ export function App() {
       {thrown && route.name === 'home' && (
         <ThrownAwayNotice thrown={thrown} onRestored={() => setThrown(null)} />
       )}
+      {unsaved[0] && (
+        <NotSavedNotice
+          key={unsaved[0].session.id}
+          failure={unsaved[0]}
+          onDone={() => setUnsaved((all) => all.slice(1))}
+        />
+      )}
       <UpdatePrompt />
       <BottomNav route={route} />
     </div>
+  )
+}
+
+/** Best effort: what the storage will not delete now goes at the next launch. */
+function dropVideos(videos: VideoRef[]): void {
+  void import('../record/videoStore.ts')
+    .then(({ deleteVideo }) => Promise.all(videos.map(deleteVideo)))
+    .catch(() => {})
+}
+
+/** A session was left and the storage refused it: it can be tried again, or given up. */
+function NotSavedNotice({ failure, onDone }: { failure: SessionNotSaved; onDone: () => void }) {
+  const [tries, setTries] = useState(0)
+  const n = failure.session.rallies.length
+  const retry = () => {
+    failure.retry().then(
+      () => {
+        onDone()
+        go(`/history/${encodeURIComponent(failure.session.id)}`)
+      },
+      () => setTries((t) => t + 1),
+    )
+  }
+  const giveUp = () => {
+    dropVideos(failure.session.videos ?? [])
+    onDone()
+  }
+  return (
+    <section className="safe-x border-t border-rule bg-slate-2 py-2" aria-label="Session not kept">
+      <div className="mx-auto flex max-w-xl flex-wrap items-center gap-3">
+        <p role="alert" className="min-w-48 flex-1 text-sm">
+          {tries ? 'Still not saved' : 'Your last session could not be saved'}: {n}{' '}
+          {plural(n, 'rally', 'rallies')}. Storage may be full.
+        </p>
+        <button
+          type="button"
+          onClick={giveUp}
+          className="min-h-11 rounded-lg px-3 text-sm font-semibold text-chalk-dim hover:text-chalk"
+        >
+          Forget it
+        </button>
+        <button
+          type="button"
+          onClick={retry}
+          className="min-h-11 rounded-lg bg-chalk px-4 text-sm font-semibold text-slate"
+        >
+          Try again
+        </button>
+      </div>
+    </section>
   )
 }
 

@@ -41,6 +41,19 @@ export interface RallyVerdict {
   goal: number | null
 }
 
+/** The last save of a session failed. Whoever shows it can still try again, even once the screen is left. */
+export class SessionNotSaved extends Error {
+  readonly session: SessionRecord
+  readonly retry: () => Promise<unknown>
+
+  constructor(session: SessionRecord, retry: () => Promise<unknown>, cause: unknown) {
+    super('The session could not be saved.', { cause })
+    this.name = 'SessionNotSaved'
+    this.session = session
+    this.retry = retry
+  }
+}
+
 export interface LiveSession {
   preset: SportPreset
   id: string
@@ -74,8 +87,12 @@ export interface LiveSession {
   undoRestart: () => void
   point: (side: Side) => void
   undoPoint: () => void
+  /** Ends and saves the session. Rejects with `SessionNotSaved` when the storage refuses it. */
   finish: (extra?: Partial<SessionRecord>) => Promise<string | null>
-  /** Ends the session and forgets it: nothing of it stays in History. Returns it, for Undo. */
+  /**
+   * Ends the session and forgets it: nothing of it stays in History. Returns it, for Undo.
+   * Rejects when what is already in History could not be deleted.
+   */
   discard: () => Promise<SessionRecord | null>
   /** A recording started: saved with the session from now on, so a crash keeps it. */
   addVideo: (ref: VideoRef) => void
@@ -390,7 +407,7 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
         // Not saved: the session stays open, so End can be tried again.
         finishing.current = false
         setSaveFailed(true)
-        throw error
+        throw new SessionNotSaved(session, () => savePlay(session), error)
       }
       return id
     },
@@ -401,8 +418,18 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
     // From here on nothing is written; what was saved rally by rally goes too.
     finishing.current = true
     const played = record(now(), ralliesNow())
-    const thrown = withChangesElsewhere(played, await getSession(id), seen.current)
-    await deleteSession(id)
+    let there: SessionRecord | undefined
+    try {
+      there = await getSession(id)
+      await deleteSession(id)
+    } catch (error) {
+      if (stored.current) {
+        finishing.current = false
+        throw error
+      }
+      // Nothing of it was ever saved: there is nothing to delete.
+    }
+    const thrown = withChangesElsewhere(played, there, seen.current)
     return thrown.rallies.length ? thrown : null
   }, [id, ralliesNow, record])
 

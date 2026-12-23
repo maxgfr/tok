@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { clearSelfNoise, isSelfNoise } from '../device/selfNoise.ts'
 import { clearAll, listSessions, saveSession, setSetting } from '../store/db.ts'
 import { fakeLocks } from '../test/locks.ts'
@@ -330,4 +330,43 @@ test('a correction being typed does not follow to the next session opened', asyn
   })
   await screen.findByRole('cell', { name: '3' })
   expect(screen.queryByRole('spinbutton')).toBeNull()
+})
+
+test('a session left while the storage is full waits for another try', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /start table tennis/i }))
+  const tapZone = await screen.findByRole('button', { name: /add a hit/i })
+  for (let i = 0; i < 3; i += 1) await user.click(tapZone)
+
+  const put = IDBObjectStore.prototype.put
+  const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey,
+  ) {
+    if (this.name === 'sessions') throw new DOMException('full', 'QuotaExceededError')
+    return put.call(this, value, key)
+  })
+  try {
+    // Left without End: the screen that could say it is gone.
+    act(() => {
+      window.location.hash = '#/history'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    const notice = await screen.findByRole('alert')
+    expect(notice.textContent).toBe(
+      'Your last session could not be saved: 1 rally. Storage may be full.',
+    )
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText(/still not saved/i)
+  } finally {
+    full.mockRestore()
+  }
+  await user.click(screen.getByRole('button', { name: 'Try again' }))
+  await screen.findByRole('heading', { name: 'Table tennis' })
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  const [session] = await listSessions()
+  expect(session?.rallies[0]?.hits).toHaveLength(3)
+  expect(session?.endedAt).not.toBeNull()
 })

@@ -30,7 +30,7 @@ import { Tally } from '../components/Tally.tsx'
 import { requestPersistence, type SessionRecord, type VideoRef } from '../../store/db.ts'
 import { saveConfig, type InputMode, type LiveConfig } from '../config.ts'
 import { loadMicDevice } from '../micDevice.ts'
-import { useLiveSession, type LiveSession } from '../hooks/useLiveSession.ts'
+import { SessionNotSaved, useLiveSession, type LiveSession } from '../hooks/useLiveSession.ts'
 import { useCamera } from '../hooks/useCamera.ts'
 import { useVision } from '../hooks/useVision.ts'
 import { useSensitivity } from '../hooks/useSensitivity.ts'
@@ -53,9 +53,11 @@ interface Props {
   config: LiveConfig
   /** The player chose not to keep it: whoever shows Undo now looks after it. */
   onThrownAway?: (thrown: ThrownAway) => void
+  /** Left without End, and the storage refused the session: whoever is still there can say so. */
+  onNotSaved?: (failure: SessionNotSaved) => void
 }
 
-export function Live({ config: initial, onThrownAway }: Props) {
+export function Live({ config: initial, onThrownAway, onNotSaved }: Props) {
   // The counting mode can change mid-session; everything else is fixed at Start.
   const [input, setInput] = useState<InputMode>(initial.input)
   const config = useMemo(() => ({ ...initial, input }), [initial, input])
@@ -67,7 +69,12 @@ export function Live({ config: initial, onThrownAway }: Props) {
       void primeMotion()
     }
     setInput(next)
-    void saveConfig({ ...initial, input: next })
+    remember(saveConfig({ ...initial, input: next }))
+  }
+  // A setting the storage refuses still holds for this session: say that it goes with it.
+  const [forgotten, setForgotten] = useState(false)
+  const remember = (saving: Promise<unknown>) => {
+    saving.catch(() => setForgotten(true))
   }
   const preset = sport(config.sportId)
   // null until asked once: after "Keep playing", the focus goes back to the button.
@@ -232,15 +239,20 @@ export function Live({ config: initial, onThrownAway }: Props) {
     const used = [...sensors.active, ...(usedVision ? (['vision'] as const) : [])]
     // The recordings as they ended, even none: the session drops what it had noted.
     const id = hasPlay ? await session.finish({ sensors: used, videos }) : null
-    if (!id) await Promise.all(videos.map(deleteVideo))
+    if (!id) await dropVideos(videos)
     return id
   }
-  const closeRef = useLatest(close)
+  const leave = useLatest(() => {
+    close().catch((error: unknown) => {
+      // The recordings stay: they are part of what can still be saved.
+      if (error instanceof SessionNotSaved) onNotSaved?.(error)
+    })
+  })
   useEffect(
     () => () => {
-      if (!ended.current) void closeRef.current()
+      if (!ended.current) leave.current()
     },
-    [closeRef],
+    [leave],
   )
 
   const end = async () => {
@@ -258,15 +270,24 @@ export function Live({ config: initial, onThrownAway }: Props) {
     go(id ? `/history/${encodeURIComponent(id)}` : '/', { replace: true })
   }
 
+  const [discardFailed, setDiscardFailed] = useState(false)
   /** Ends without keeping anything: no session in History, no video once Undo is gone. */
   const discard = async () => {
     ended.current = true
     const videos = await stopCamera()
-    const thrown = await session.discard().catch(() => null)
+    let thrown: SessionRecord | null
+    try {
+      thrown = await session.discard()
+    } catch {
+      // Still in History, with its recordings: stay, so that it can be tried again.
+      ended.current = false
+      setDiscardFailed(true)
+      return
+    }
     if (thrown && onThrownAway) {
       const { videos: _started, ...rest } = thrown
       onThrownAway({ session: videos.length ? { ...rest, videos } : rest, videos })
-    } else await Promise.all(videos.map(deleteVideo))
+    } else await dropVideos(videos)
     go('/', { replace: true })
   }
 
@@ -424,6 +445,19 @@ export function Live({ config: initial, onThrownAway }: Props) {
           Could not save to this phone. Storage may be full.
         </p>
       )}
+      {discardFailed && (
+        <p
+          role="alert"
+          className="safe-x relative bg-side-b px-4 py-2 text-center font-semibold text-slate"
+        >
+          Could not delete this session: it is still in History. Try again.
+        </p>
+      )}
+      {forgotten && !session.saveFailed && (
+        <p className="safe-x relative px-4 py-2 text-center text-chalk-dim">
+          Settings changed now are not kept after this session. Storage may be full.
+        </p>
+      )}
       {cameraStatus === 'not-saving' && (
         <p
           role="alert"
@@ -454,9 +488,9 @@ export function Live({ config: initial, onThrownAway }: Props) {
           levels={levels}
           onsets={onsets}
           rejected={rejected}
-          onSensitivity={(v) => void sens.setSensitivity(v)}
-          onVoiceFilter={(on) => void sens.setVoiceFilter(on)}
-          onReset={() => void sens.reset()}
+          onSensitivity={(v) => remember(sens.setSensitivity(v))}
+          onVoiceFilter={(on) => remember(sens.setVoiceFilter(on))}
+          onReset={() => remember(sens.reset())}
           onClose={() => {
             tone.cancelLesson()
             setPanelOpen(false)
@@ -464,7 +498,7 @@ export function Live({ config: initial, onThrownAway }: Props) {
           micDevice={micDevice}
           onMicDevice={(id) => {
             setMicDevice(id)
-            void sensors.setMicDevice(id)
+            remember(sensors.setMicDevice(id))
           }}
           onManual={() => {
             setPanelOpen(false)
@@ -475,6 +509,9 @@ export function Live({ config: initial, onThrownAway }: Props) {
     </div>
   )
 }
+
+/** Deletes recordings nothing refers to. One the storage will not delete now goes at the next launch. */
+const dropVideos = (videos: VideoRef[]) => Promise.allSettled(videos.map(deleteVideo))
 
 /** 2026-10-12-1932, in the player's own time zone. */
 const localStamp = (d: Date): string => {
