@@ -487,17 +487,37 @@ let beforeImport: {
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
-/** Two different sessions under one id are both kept: the later ones get an id of their own. */
-function withOwnIds(sessions: SessionRecord[]): SessionRecord[] {
+/** The same session played, whatever was corrected in it since. */
+const samePlay = (a: SessionRecord, b: SessionRecord): boolean =>
+  a.startedAt === b.startedAt && a.sportId === b.sportId && a.mode === b.mode
+
+/**
+ * Two different sessions under one id are both kept: the later ones get an id
+ * of their own, one that no other session has, in the file or in the store.
+ */
+async function withOwnIds(
+  sessions: SessionRecord[],
+  stored: (id: string) => Promise<SessionRecord | undefined>,
+): Promise<SessionRecord[]> {
   const given = new Set(sessions.map((s) => s.id))
   const kept = new Map<string, SessionRecord>()
+  /** Whether this session, moved to `id`, would take another one's place. */
+  const taken = async (id: string, session: SessionRecord): Promise<boolean> => {
+    if (given.has(id) || kept.has(id)) return true
+    const there = await stored(id)
+    // Its own place, when the same file was imported before.
+    return !!there && !samePlay(there, session)
+  }
   for (const session of sessions) {
     let { id } = session
-    for (let n = 2; kept.has(id) || (id !== session.id && given.has(id)); n += 1) {
-      if (same(kept.get(id), { ...session, id })) break
-      id = `${session.id}-${n}`
+    if (kept.has(id)) {
+      if ([...kept.values()].some((k) => same({ ...k, id }, session))) continue
+      // One at a time: each id depends on those given before it.
+      for (let n = 2; id === session.id || (await taken(id, session)); n += 1) {
+        id = `${session.id}-${n}`
+      }
     }
-    if (!kept.has(id)) kept.set(id, { ...session, id })
+    kept.set(id, { ...session, id })
   }
   return [...kept.values()]
 }
@@ -527,10 +547,12 @@ export async function importAll(value: unknown): Promise<ImportResult> {
   }
   const readable = value.sessions.filter(isSession)
   const countsDropped = readable.reduce((n, session) => n + oddCounts(session), 0)
-  const valid = withOwnIds(readable.map(withRealCounts))
   const settings = Object.entries(value.settings).filter(isSetting)
   // Read and written in one transaction: Undo has exactly what was replaced.
   const tx = (await db()).transaction(['sessions', 'summaries', 'settings'], 'readwrite')
+  const valid = await withOwnIds(readable.map(withRealCounts), (id) =>
+    tx.objectStore('sessions').get(id),
+  )
   const [mine, mySettings] = await Promise.all([
     Promise.all(valid.map((s) => tx.objectStore('sessions').get(s.id))),
     Promise.all(settings.map(([key]) => tx.objectStore('settings').get(key))),

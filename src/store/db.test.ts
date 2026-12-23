@@ -284,6 +284,18 @@ describe('import can be trusted with what is already here', () => {
     ])
   })
 
+  test('an id made for a session never takes the place of one already here', async () => {
+    await saveSession(session('a-2', 7000))
+    const twice = file([session('a', 1000), session('a', 3000)])
+    await importAll(twice)
+    await importAll(twice)
+    expect((await listSessions()).map((s) => [s.id, s.startedAt])).toEqual([
+      ['a-2', 7000],
+      ['a-3', 3000],
+      ['a', 1000],
+    ])
+  })
+
   test('a file without settings is refused before anything is written', async () => {
     await expect(importAll(file([session('a', 1000)], null))).rejects.toThrow(/not a tok backup/i)
     expect(await listSessions()).toEqual([])
