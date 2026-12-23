@@ -19,12 +19,14 @@ import { useCoach } from '../hooks/useCoach.ts'
 import { sport } from '../../engine/sports.ts'
 import { encodeWav } from '../../record/wav.ts'
 import { download } from '../download.ts'
+import { localDay } from '../format.ts'
 import { Count } from '../components/Count.tsx'
 import type { TracePoint } from '../components/LevelTrace.tsx'
 import { PocketMode } from '../components/PocketMode.tsx'
 import { SensitivityPanel } from '../components/SensitivityPanel.tsx'
 import { SensorChips } from '../components/SensorChips.tsx'
 import { Tally } from '../components/Tally.tsx'
+import { requestPersistence, type SessionRecord, type VideoRef } from '../../store/db.ts'
 import { saveConfig, type InputMode, type LiveConfig } from '../config.ts'
 import { loadMicDevice } from '../micDevice.ts'
 import { loadRallyLimit } from '../sportSettings.ts'
@@ -41,7 +43,19 @@ import { primeAudio, primeMotion } from '../../sensors/prime.ts'
 import { releaseVisionWorker } from '../../sensors/vision.ts'
 import { go } from '../router.ts'
 
-export function Live({ config: initial }: { config: LiveConfig }) {
+/** A session ended with "Don't save", with its recordings: what Undo needs. */
+export interface ThrownAway {
+  session: SessionRecord
+  videos: VideoRef[]
+}
+
+interface Props {
+  config: LiveConfig
+  /** The player chose not to keep it: whoever shows Undo now looks after it. */
+  onThrownAway?: (thrown: ThrownAway) => void
+}
+
+export function Live({ config: initial, onThrownAway }: Props) {
   // The counting mode can change mid-session; everything else is fixed at Start.
   const [input, setInput] = useState<InputMode>(initial.input)
   const config = useMemo(() => ({ ...initial, input }), [initial, input])
@@ -56,7 +70,8 @@ export function Live({ config: initial }: { config: LiveConfig }) {
     void saveConfig({ ...initial, input: next })
   }
   const preset = sport(config.sportId)
-  const [confirmEnd, setConfirmEnd] = useState(false)
+  // null until asked once: after "Keep playing", the focus goes back to the button.
+  const [confirmEnd, setConfirmEnd] = useState<boolean | null>(null)
   const [pocket, setPocket] = useState(false)
   const [cameraOn, setCameraOn] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
@@ -235,14 +250,20 @@ export function Live({ config: initial }: { config: LiveConfig }) {
       ended.current = false
       return
     }
+    // Something worth keeping now: ask the browser not to clear it to free space.
+    if (id) void requestPersistence().catch(() => {})
     go(id ? `/history/${encodeURIComponent(id)}` : '/', { replace: true })
   }
 
-  /** Ends without keeping anything: no session in History, no video. */
+  /** Ends without keeping anything: no session in History, no video once Undo is gone. */
   const discard = async () => {
     ended.current = true
     const videos = await stopCamera()
-    await Promise.all([...videos.map(deleteVideo), session.discard()])
+    const thrown = await session.discard().catch(() => null)
+    if (thrown && onThrownAway) {
+      const { videos: _started, ...rest } = thrown
+      onThrownAway({ session: videos.length ? { ...rest, videos } : rest, videos })
+    } else await Promise.all(videos.map(deleteVideo))
     go('/', { replace: true })
   }
 
@@ -291,6 +312,7 @@ export function Live({ config: initial }: { config: LiveConfig }) {
             <p className="flex-1 font-semibold max-[420px]:sr-only">End this session?</p>
             <button
               type="button"
+              autoFocus
               onClick={() => setConfirmEnd(false)}
               className="min-h-11 rounded-lg px-3 font-semibold text-chalk-dim hover:text-chalk"
             >
@@ -315,6 +337,7 @@ export function Live({ config: initial }: { config: LiveConfig }) {
           <>
             <button
               type="button"
+              autoFocus={confirmEnd === false}
               onClick={() => setConfirmEnd(true)}
               aria-label="End session"
               className="grid size-11 place-items-center rounded-lg text-chalk-dim hover:text-chalk"
@@ -453,7 +476,7 @@ export function Live({ config: initial }: { config: LiveConfig }) {
 /** 2026-10-12-1932, in the player's own time zone. */
 const localStamp = (d: Date): string => {
   const two = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`
+  return `${localDay(d)}-${two(d.getHours())}${two(d.getMinutes())}`
 }
 
 function verdictLine(session: LiveSession): { text: string; tone: string } {
@@ -536,19 +559,28 @@ function RallyBoard({ session, bright }: { session: LiveSession; bright: boolean
             )}
           </dl>
           <div className="grid grid-cols-3 gap-3">
+            {/* Restart sits next to End rally: a wrong tap is taken back here. */}
             <button
               type="button"
-              onClick={session.undoHit}
-              disabled={!session.inRally}
-              className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-slate-2 text-lg font-semibold disabled:text-chalk-faint"
+              onClick={session.restartable ? session.undoRestart : session.undoHit}
+              disabled={!session.inRally && !session.restartable}
+              className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-slate-2 text-lg font-semibold disabled:text-chalk-faint max-[380px]:gap-1.5 max-[380px]:text-base"
             >
-              <Minus size={22} aria-hidden="true" /> Undo hit
+              {session.restartable ? (
+                <>
+                  <Undo2 size={20} aria-hidden="true" /> Back to {session.restartable}
+                </>
+              ) : (
+                <>
+                  <Minus size={22} aria-hidden="true" /> Undo hit
+                </>
+              )}
             </button>
             <button
               type="button"
               onClick={session.restartRally}
               disabled={!session.inRally}
-              className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-slate-2 text-lg font-semibold disabled:text-chalk-faint"
+              className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-slate-2 text-lg font-semibold disabled:text-chalk-faint max-[380px]:gap-1.5 max-[380px]:text-base"
             >
               <RotateCcw size={20} aria-hidden="true" /> Restart
             </button>
@@ -556,7 +588,7 @@ function RallyBoard({ session, bright }: { session: LiveSession; bright: boolean
               type="button"
               onClick={session.endRally}
               disabled={!session.inRally}
-              className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-slate-2 text-lg font-semibold disabled:text-chalk-faint"
+              className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-slate-2 text-lg font-semibold disabled:text-chalk-faint max-[380px]:gap-1.5 max-[380px]:text-base"
             >
               <Square size={18} aria-hidden="true" /> End rally
             </button>
@@ -610,7 +642,12 @@ function MatchBoard({ session, config }: { session: LiveSession; config: LiveCon
         side === 'A' ? 'bg-side-a/8 active:bg-side-a/20' : 'bg-side-b/8 active:bg-side-b/20'
       }`}
     >
-      <span className={`text-xl font-semibold ${SIDE_TONE[side]}`}>{config.names[side]}</span>
+      <span
+        dir="auto"
+        className={`max-w-full truncate px-4 text-xl font-semibold ${SIDE_TONE[side]}`}
+      >
+        {config.names[side]}
+      </span>
       <span
         className={`figures text-[clamp(8rem,min(34vh,64vw),22rem)] leading-[0.82] font-extrabold ${SIDE_TONE[side]}`}
       >

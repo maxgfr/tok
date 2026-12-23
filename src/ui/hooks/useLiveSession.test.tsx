@@ -6,6 +6,7 @@ import {
   getSession,
   saveSession,
   setSetting,
+  updateSession,
   type SessionRecord,
   type VideoRef,
 } from '../../store/db.ts'
@@ -369,4 +370,59 @@ test("untouched, a rally ends after the sport's recommended silence", async () =
   } finally {
     vi.useRealTimers()
   }
+})
+
+const show = (state: 'hidden' | 'visible') => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+test('a rally in progress is kept when the page is hidden, and closed there', async () => {
+  const config = { ...DEFAULT_CONFIG, input: 'manual' as const }
+  const { result } = renderHook(() => useLiveSession(config, ['manual']))
+  const kept = async () =>
+    (await getSession(result.current.id))?.rallies.map((r) => r.hits.length) ?? null
+  try {
+    act(() => {
+      for (let i = 0; i < 4; i += 1) result.current.tap()
+    })
+    act(() => show('hidden'))
+    await waitFor(async () => expect(await kept()).toEqual([4]))
+
+    // Back on the page the rally is still going: it is not a finished one in History.
+    act(() => show('visible'))
+    await waitFor(async () => expect(await kept()).toBeNull())
+    expect(result.current.count).toBe(4)
+    act(() => {
+      result.current.tap()
+      result.current.endRally()
+    })
+    await waitFor(async () => expect(await kept()).toEqual([5]))
+  } finally {
+    Reflect.deleteProperty(document, 'visibilityState')
+  }
+})
+
+test('a count corrected in another tab outlives the rallies played after it', async () => {
+  const config = { ...DEFAULT_CONFIG, input: 'manual' as const }
+  const { result } = renderHook(() => useLiveSession(config, ['manual']))
+  const kept = async () =>
+    (await getSession(result.current.id))?.rallies.map((r) => r.count ?? r.hits.length)
+  const play = (hits: number) =>
+    act(() => {
+      for (let i = 0; i < hits; i += 1) result.current.tap()
+      result.current.endRally()
+    })
+  play(4)
+  await waitFor(async () => expect(await kept()).toEqual([4]))
+  await updateSession(result.current.id, (s) => ({
+    ...s,
+    rallies: s.rallies.map((r) => ({ ...r, count: 9 })),
+  }))
+  // Rallies are told apart by the millisecond they start.
+  await new Promise((r) => setTimeout(r, 5))
+  play(3)
+  await waitFor(async () => expect(await kept()).toEqual([9, 3]))
+  await act(async () => void (await result.current.finish()))
+  expect(await kept()).toEqual([9, 3])
 })

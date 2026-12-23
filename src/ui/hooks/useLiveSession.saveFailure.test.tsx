@@ -6,6 +6,7 @@ import { DEFAULT_CONFIG } from '../config.ts'
 vi.mock('../../store/db.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../store/db.ts')>()),
   saveSession: vi.fn(() => Promise.reject(new DOMException('full', 'QuotaExceededError'))),
+  savePlayed: vi.fn(() => Promise.reject(new DOMException('full', 'QuotaExceededError'))),
 }))
 
 const { useLiveSession } = await import('./useLiveSession.ts')

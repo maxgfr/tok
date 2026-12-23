@@ -19,6 +19,8 @@ export interface LiveState {
   lastEnded: Rally | null
   /** Match mode: a rally ended and nobody has been given its point yet. */
   awaitingWinner: boolean
+  /** The rally Restart threw away, until the next one opens: one wrong tap must not cost it. */
+  discarded: RallyState | null
 }
 
 export type LiveAction =
@@ -27,12 +29,15 @@ export type LiveAction =
   | { type: 'undoPoint' }
   /** Throw away the rally in progress: the count goes back to 0, nothing is kept. */
   | { type: 'discard' }
+  /** Bring it back as it was. */
+  | { type: 'undoDiscard' }
 
 export const initialLive = (): LiveState => ({
   rally: idleRally(),
   rallies: [],
   lastEnded: null,
   awaitingWinner: false,
+  discarded: null,
 })
 
 export const matchPoints = (rallies: readonly Rally[]): Side[] =>
@@ -45,6 +50,7 @@ function withRallies(state: LiveState, rallies: Rally[], rally: RallyState): Liv
     rallies,
     lastEnded: state.rallies === rallies ? state.lastEnded : (last ?? null),
     awaitingWinner: rallies.some((r) => !r.winner),
+    discarded: null,
   }
 }
 
@@ -105,12 +111,21 @@ export function liveStep(state: LiveState, action: LiveAction, cfg: RallyConfig)
       return { ...withRallies(state, rallies, state.rally), lastEnded: state.lastEnded }
     }
     case 'discard':
-      return { ...state, rally: idleRally(), lastEnded: null }
+      return {
+        ...state,
+        rally: idleRally(),
+        lastEnded: null,
+        discarded: state.rally.phase === 'rally' ? state.rally : state.discarded,
+      }
+    case 'undoDiscard':
+      if (!state.discarded || state.rally.phase === 'rally') return state
+      return { ...state, rally: state.discarded, discarded: null }
     default: {
       const { state: rally, ended } = rallyStep(state.rally, action, cfg)
       if (ended) return withRallies(state, [...state.rallies, ended], rally)
       // Ticks mostly change nothing; keep the identity so React skips the render.
-      return rally === state.rally ? state : { ...state, rally }
+      if (rally === state.rally) return state
+      return { ...state, rally, discarded: rally.phase === 'rally' ? null : state.discarded }
     }
   }
 }

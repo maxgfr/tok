@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test } from 'vitest'
 import { clearSelfNoise, isSelfNoise } from '../device/selfNoise.ts'
-import { clearAll, listSessions, setSetting } from '../store/db.ts'
+import { clearAll, listSessions, saveSession, setSetting } from '../store/db.ts'
 import { App } from './App.tsx'
 
 beforeEach(async () => {
@@ -218,4 +218,93 @@ test('after ending, Back does not reopen the live screen', async () => {
   )
   await screen.findByRole('heading', { name: 'Table tennis' })
   expect(window.history.length).toBe(before)
+})
+
+test('a rally restarted by mistake comes back', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /start table tennis/i }))
+  const tapZone = await screen.findByRole('button', { name: /add a hit/i })
+  for (let i = 0; i < 3; i += 1) await user.click(tapZone)
+  await user.click(screen.getByRole('button', { name: /restart/i }))
+  await user.click(screen.getByRole('button', { name: 'Back to 3' }))
+  expect(screen.getByRole('button', { name: /current rally: 3/i })).toBeTruthy()
+})
+
+test('a session ended with "Don\'t save" by mistake comes back with Undo', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /start table tennis/i }))
+  const tapZone = await screen.findByRole('button', { name: /add a hit/i })
+  await user.click(tapZone)
+  await user.click(tapZone)
+  await user.click(screen.getByRole('button', { name: /end session/i }))
+  await user.click(screen.getByRole('button', { name: "Don't save" }))
+  await screen.findByText('Session not saved: 1 rally.')
+  expect(await listSessions()).toEqual([])
+  await user.click(screen.getByRole('button', { name: 'Undo' }))
+  await screen.findByRole('heading', { name: 'Table tennis' })
+  expect((await listSessions()).map((s) => s.rallies[0]?.hits.length)).toEqual([2])
+})
+
+test('the offer to bring a session back goes with the setup screen', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /start table tennis/i }))
+  await user.click(await screen.findByRole('button', { name: /add a hit/i }))
+  await user.click(screen.getByRole('button', { name: /end session/i }))
+  await user.click(screen.getByRole('button', { name: "Don't save" }))
+  await screen.findByText(/session not saved/i)
+  await user.click(screen.getByRole('link', { name: 'History' }))
+  await screen.findByRole('heading', { name: 'Nothing on the board yet' })
+  await user.click(screen.getByRole('link', { name: 'Play' }))
+  await screen.findByRole('button', { name: /start table tennis/i })
+  expect(screen.queryByText(/session not saved/i)).toBeNull()
+})
+
+test('a side left without a name still has one in the match', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('radio', { name: /keep score/i }))
+  await user.clear(screen.getByLabelText('Side A'))
+  await user.clear(screen.getByLabelText('Side B'))
+  await user.type(screen.getByLabelText('Side B'), '  ')
+  await user.click(screen.getByRole('button', { name: /start table tennis/i }))
+  expect(await screen.findByRole('button', { name: 'Point to A. Score 0' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Point to B. Score 0' })).toBeTruthy()
+})
+
+test('asking to end the session, then playing on, keeps the keyboard where it was', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /start table tennis/i }))
+  await user.click(await screen.findByRole('button', { name: 'End session' }))
+  expect(document.activeElement?.textContent).toBe('Keep playing')
+  await user.keyboard('{Enter}')
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('End session')
+})
+
+test('a correction being typed does not follow to the next session opened', async () => {
+  const played = (id: string, count: number) => ({
+    id,
+    sportId: 'table-tennis' as const,
+    mode: 'rally' as const,
+    startedAt: 1000,
+    endedAt: 2000,
+    sensors: [],
+    rallies: [{ startedAt: 1000, endedAt: 2000, hits: [], endReason: 'manual' as const, count }],
+    match: null,
+  })
+  await saveSession(played('a', 10))
+  await saveSession(played('b', 3))
+  const user = userEvent.setup()
+  window.location.hash = '#/history/a'
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: 'Correct rally 1' }))
+  act(() => {
+    window.location.hash = '#/history/b'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  })
+  await screen.findByRole('cell', { name: '3' })
+  expect(screen.queryByRole('spinbutton')).toBeNull()
 })

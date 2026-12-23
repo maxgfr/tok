@@ -152,3 +152,14 @@ test('a tick that changes nothing returns the same state, so nothing re-renders'
   const s = run([tap(0)])
   expect(liveStep(s, { type: 'tick', t: 100 }, CFG)).toBe(s)
 })
+
+test('a rally Restart threw away comes back whole, until the next one opens', () => {
+  const played = run([tap(0), tap(400), tap(800)])
+  const restarted = liveStep(played, { type: 'discard' }, CFG)
+  const back = liveStep(restarted, { type: 'undoDiscard' }, CFG)
+  expect(back.rally).toEqual(played.rally)
+  expect(liveStep(back, { type: 'undoDiscard' }, CFG)).toBe(back)
+
+  const next = liveStep(liveStep(restarted, tap(5000), CFG), { type: 'undoDiscard' }, CFG)
+  expect(next.rally.hits).toHaveLength(1)
+})

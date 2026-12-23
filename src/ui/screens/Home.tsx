@@ -33,8 +33,12 @@ export function Home({ onStart }: Props) {
     // needs it too, for the sounds.
     primeAudio()
     if (config.input === 'auto') void primeMotion()
-    void saveConfig(config)
-    onStart(config)
+    // A side left without a name still needs one: "Point to …", "… wins!".
+    const { A, B } = config.names
+    const ready = { ...config, names: { A: A.trim() || 'A', B: B.trim() || 'B' } }
+    // Not kept (no storage): the session itself can go on.
+    saveConfig(ready).catch(() => {})
+    onStart(ready)
     go('/live')
   }
   const ordered = [...PRIMARY.map(sport), ...SPORTS.filter((s) => !PRIMARY.includes(s.id))]
@@ -112,8 +116,8 @@ export function Home({ onStart }: Props) {
             value={config.firstServer}
             onChange={(firstServer) => update({ firstServer })}
             options={[
-              { value: 'A', label: `${config.names.A || 'A'} serves` },
-              { value: 'B', label: `${config.names.B || 'B'} serves` },
+              { value: 'A', label: `${config.names.A.trim() || 'A'} serves` },
+              { value: 'B', label: `${config.names.B.trim() || 'B'} serves` },
             ]}
           />
         </section>
