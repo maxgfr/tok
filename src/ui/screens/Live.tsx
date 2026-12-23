@@ -420,6 +420,14 @@ export function Live({ config: initial, onThrownAway }: Props) {
           Could not save to this phone. Storage may be full.
         </p>
       )}
+      {cameraStatus === 'not-saving' && (
+        <p
+          role="alert"
+          className="safe-x relative bg-side-b px-4 py-2 text-center font-semibold text-slate"
+        >
+          The film is not being saved. Storage may be full.
+        </p>
+      )}
       {config.mode === 'match' && session.match ? (
         <MatchBoard session={session} config={config} />
       ) : (

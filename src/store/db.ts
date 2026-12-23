@@ -39,6 +39,8 @@ export interface VideoRef {
   /** Epoch ms of the last frame; absent while recording, and in older sessions. */
   endedAt?: number
   bytes: number
+  /** Its end is missing: the storage was full, or the encoder stopped. */
+  incomplete?: boolean
 }
 
 /**

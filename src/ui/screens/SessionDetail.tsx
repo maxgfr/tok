@@ -51,6 +51,9 @@ export function SessionDetail({ id }: { id: string }) {
   const hitRallies = session.rallies.filter((r) => r.hits.length > 0)
   const best = Math.max(0, ...counts)
   const total = counts.reduce((a, b) => a + b, 0)
+  const films = session.videos ?? []
+  // Nothing of it was saved: there is nothing to watch.
+  const watchable = films.some((v) => v.bytes > 0 || !v.incomplete)
   const span =
     (session.endedAt ?? session.rallies.at(-1)?.endedAt ?? session.startedAt) - session.startedAt
   const match =
@@ -175,7 +178,12 @@ export function SessionDetail({ id }: { id: string }) {
         in all
       </p>
 
-      {session.videos?.length ? (
+      {films.some((v) => v.incomplete) && (
+        <p className="font-semibold text-side-b">
+          {watchable ? 'The end of the film' : 'The film'} could not be saved. Storage may be full.
+        </p>
+      )}
+      {watchable ? (
         <a
           href={`#/replay/${encodeURIComponent(session.id)}`}
           className="flex min-h-12 items-center gap-2 self-start rounded-xl bg-chalk px-4 font-semibold text-slate no-underline"

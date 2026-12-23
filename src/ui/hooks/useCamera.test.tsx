@@ -98,3 +98,17 @@ test('when only the recording fails, the camera is not reported as broken', asyn
   await act(async () => resolveCamera(stream))
   await waitFor(() => expect(api.current!.status).toBe('not-recording'))
 })
+
+test('a film the storage refuses is reported while filming, until it is saved again', async () => {
+  startRecording.mockResolvedValue(recording('s-1.mp4', async () => ref('s-1.mp4')))
+  const { api } = mount()
+  await act(async () => resolveCamera(stream))
+  await waitFor(() => expect(api.current!.status).toBe('recording'))
+  const [{ onSaving }] = startRecording.mock.calls[0] as unknown as [
+    { onSaving: (saving: boolean) => void },
+  ]
+  act(() => onSaving(false))
+  expect(api.current!.status).toBe('not-saving')
+  act(() => onSaving(true))
+  expect(api.current!.status).toBe('recording')
+})

@@ -141,3 +141,23 @@ test('the keyboard stays in the table while a rally is corrected', async () => {
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Correct rally 2')
 })
+
+test('a session whose film could not be saved to the end says so', async () => {
+  const film = { store: 'idb' as const, mimeType: 'video/mp4', startedAt: 1000 }
+  await saveSession({
+    ...session,
+    videos: [{ ...film, file: 's1-1.mp4', bytes: 10, incomplete: true }],
+  })
+  await saveSession({
+    ...session,
+    id: 's2',
+    videos: [{ ...film, file: 's2-1.mp4', bytes: 0, incomplete: true }],
+  })
+  const { unmount } = render(<SessionDetail id="s1" />)
+  await screen.findByText(/the end of the film could not be saved/i)
+  expect(screen.getByRole('link', { name: /watch the replay/i })).toBeTruthy()
+  unmount()
+  render(<SessionDetail id="s2" />)
+  await screen.findByText(/the film could not be saved/i)
+  expect(screen.queryByRole('link', { name: /watch the replay/i })).toBeNull()
+})

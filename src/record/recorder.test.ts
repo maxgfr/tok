@@ -125,3 +125,16 @@ test('with sound but no audio encoder, MediaRecorder records instead, sound incl
   expect(started).toHaveLength(1)
   expect(started[0]!.getTracks().map((t) => t.kind)).toEqual(['audio'])
 })
+
+test('a film the storage refused the end of is kept, and says so', async () => {
+  const { openVideoSink } = await import('./videoStore.ts')
+  vi.mocked(openVideoSink).mockImplementationOnce(async (_file, onSaving) => {
+    setTimeout(() => onSaving?.(false), 10)
+    return { store: 'idb', stream: new WritableStream(), saved: Promise.resolve(1234) }
+  })
+  const onSaving = vi.fn()
+  const recording = await startRecording({ ...options(video()), onSaving })
+  await new Promise((r) => setTimeout(r, 60))
+  expect(onSaving).toHaveBeenCalledWith(false)
+  expect(await recording!.stop()).toMatchObject({ bytes: 1234, incomplete: true })
+})

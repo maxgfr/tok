@@ -22,6 +22,8 @@ interface Options {
   audioTrack: MediaStreamTrack | null
   overlay: () => OverlayState
   name: string
+  /** The storage refuses the film (false), or takes it again (true). */
+  onSaving?: (saving: boolean) => void
 }
 
 const MAX_WIDTH = 1280
@@ -96,7 +98,11 @@ async function startEncoded(opts: Options): Promise<Recording | null> {
   if (opts.audioTrack && !codecs.audio && typeof MediaRecorder !== 'undefined') return null
 
   const file = `${opts.name}.mp4`
-  const sink = await openVideoSink(file)
+  let saving = true
+  const sink = await openVideoSink(file, (now) => {
+    saving = now
+    opts.onSaving?.(now)
+  })
   const audioTrack = opts.audioTrack?.clone() ?? null
   let encoder: Awaited<ReturnType<typeof startEncoder>>
   try {
@@ -165,7 +171,8 @@ async function startEncoded(opts: Options): Promise<Recording | null> {
       try {
         if (!startedAt) throw new Error('nothing recorded')
         await encoder.finish()
-        return { ...ref, bytes: await sink.saved }
+        const bytes = await sink.saved
+        return saving ? { ...ref, bytes } : { ...ref, bytes, incomplete: true }
       } catch {
         await encoder.cancel().catch(() => {})
         // Cancelling closes the sink, which saves what it holds: wait for that.
@@ -174,7 +181,7 @@ async function startEncoded(opts: Options): Promise<Recording | null> {
           new Promise<number>((r) => setTimeout(() => r(0), 2000)),
         ])
         // After an encoder failure, the fragments written up to it are still a video.
-        if (failed && startedAt && bytes > 0) return { ...ref, bytes }
+        if (failed && startedAt && bytes > 0) return { ...ref, bytes, incomplete: true }
         // Otherwise remove it, so no file is left that no session points to.
         await deleteVideo(ref)
         return null
@@ -195,7 +202,11 @@ async function startMediaRecorder(opts: Options): Promise<Recording | null> {
   const { canvas, ctx } = frame
 
   const file = `${opts.name}.${format.ext}`
-  const writer = await openVideoWriter(file)
+  let saving = true
+  const writer = await openVideoWriter(file, (now) => {
+    saving = now
+    opts.onSaving?.(now)
+  })
   const stream = canvas.captureStream(30)
   if (opts.audioTrack) stream.addTrack(opts.audioTrack.clone())
   let recorder: MediaRecorder
@@ -231,7 +242,8 @@ async function startMediaRecorder(opts: Options): Promise<Recording | null> {
           void writer.close().then(
             (bytes) =>
               resolve(
-                bytes
+                // Nothing saved because the storage was full: the session still says so.
+                bytes || !saving
                   ? {
                       file,
                       store: writer.store,
@@ -239,6 +251,7 @@ async function startMediaRecorder(opts: Options): Promise<Recording | null> {
                       startedAt,
                       endedAt: Date.now(),
                       bytes,
+                      ...(saving ? {} : { incomplete: true }),
                     }
                   : null,
               ),

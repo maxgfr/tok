@@ -14,6 +14,7 @@ import {
   listSummaries,
   listVideoKeys,
   putVideoChunk,
+  type VideoChunkRecord,
   type VideoRef,
 } from '../store/db.ts'
 
@@ -27,7 +28,7 @@ const LEGACY_DIR = 'recordings'
 export interface VideoWriter {
   store: VideoRef['store']
   write: (chunk: Blob) => void
-  /** Flushes everything; resolves to the bytes written. */
+  /** Flushes everything; resolves to the bytes saved. */
   close: () => Promise<number>
 }
 
@@ -115,21 +116,73 @@ async function moveLegacyRecordings(): Promise<void> {
   }
 }
 
-export async function openVideoWriter(file: string): Promise<VideoWriter> {
+/** Film held in memory while the storage refuses it; past that, the rest is not kept. */
+const MAX_WAITING = 32 * 2 ** 20
+
+/** Told when the storage starts to refuse the film, and when all of it is saved again. */
+type OnSaving = (saving: boolean) => void
+
+/**
+ * Saves a recording's pieces in the order they were made. One the storage
+ * refuses is tried again with the next: a disk full for a moment costs nothing,
+ * and if it stays full, what was saved before is still a film.
+ */
+function savePieces(file: string, onSaving?: OnSaving) {
+  const waiting: VideoChunkRecord[] = []
+  let waitingBytes = 0
   let seq = 0
-  let bytes = 0
+  let end = 0
+  let saving = true
+  // A piece left out: the ones after it could not be read.
+  let cut = false
   let queue: Promise<void> = Promise.resolve()
+  const tell = (now: boolean) => {
+    if (now === saving) return
+    saving = now
+    onSaving?.(now)
+  }
+  const flush = async () => {
+    for (let next = waiting[0]; next; next = waiting[0]) {
+      try {
+        await putVideoChunk(next)
+      } catch {
+        tell(false)
+        return
+      }
+      waiting.shift()
+      waitingBytes -= next.data.size
+      end = Math.max(end, next.position + next.data.size)
+    }
+    if (!cut) tell(true)
+  }
+  const retry = () => (queue = queue.then(flush))
+  return {
+    /** Resolves once the piece is saved, or refused for now. Never rejects. */
+    add: (data: Blob, position: number): Promise<void> => {
+      if (!saving && waitingBytes + data.size > MAX_WAITING) cut = true
+      if (cut) return retry()
+      waiting.push({ file, seq: seq++, position, data, at: Date.now() })
+      waitingBytes += data.size
+      return retry()
+    },
+    /** A last try, then the size of what is saved. */
+    finish: async (): Promise<number> => {
+      await retry()
+      return end
+    },
+  }
+}
+
+export async function openVideoWriter(file: string, onSaving?: OnSaving): Promise<VideoWriter> {
+  let made = 0
+  const pieces = savePieces(file, onSaving)
   return {
     store: 'idb',
     write: (chunk) => {
-      const record = { file, seq: seq++, position: bytes, data: chunk, at: Date.now() }
-      bytes += chunk.size
-      queue = queue.then(() => putVideoChunk(record))
+      void pieces.add(chunk, made)
+      made += chunk.size
     },
-    close: async () => {
-      await queue
-      return bytes
-    },
+    close: () => pieces.finish(),
   }
 }
 
@@ -149,8 +202,7 @@ export interface VideoSink {
 }
 
 /** Like `openVideoWriter`, for a muxer that writes at byte positions. */
-export async function openVideoSink(file: string): Promise<VideoSink> {
-  let size = 0
+export async function openVideoSink(file: string, onSaving?: OnSaving): Promise<VideoSink> {
   let resolveSaved: (bytes: number) => void = () => {}
   let rejectSaved: (error: unknown) => void = () => {}
   const saved = new Promise<number>((resolve, reject) => {
@@ -158,22 +210,14 @@ export async function openVideoSink(file: string): Promise<VideoSink> {
     rejectSaved = reject
   })
   saved.catch(() => {})
-  const grow = (chunk: VideoChunk) => {
-    size = Math.max(size, chunk.position + chunk.data.byteLength)
-  }
-
-  let seq = 0
+  const pieces = savePieces(file, onSaving)
   return {
     store: 'idb',
     saved,
     stream: new WritableStream<VideoChunk>({
-      write: async (chunk) => {
-        grow(chunk)
-        // A copy: the muxer may reuse its buffer once the write resolves.
-        const data = new Blob([chunk.data.slice()])
-        await putVideoChunk({ file, seq: seq++, position: chunk.position, data, at: Date.now() })
-      },
-      close: () => resolveSaved(size),
+      // A copy: the muxer may reuse its buffer once the write resolves.
+      write: (chunk) => pieces.add(new Blob([chunk.data.slice()]), chunk.position),
+      close: async () => resolveSaved(await pieces.finish()),
       abort: (reason) => rejectSaved(reason),
     }),
   }

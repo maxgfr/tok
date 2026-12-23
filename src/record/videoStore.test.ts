@@ -255,3 +255,56 @@ test("a file of the shared directory is another app's unless a session wrote it 
     vi.unstubAllGlobals()
   }
 })
+
+/** Refuses film while `full()` says so, as a disk with no room does. */
+function refuseFilm(full: () => boolean) {
+  const put = IDBObjectStore.prototype.put
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey,
+  ) {
+    if (this.name === 'videoChunks' && full()) throw new DOMException('full', 'QuotaExceededError')
+    return put.call(this, value, key)
+  })
+}
+
+test('film refused by a full storage is saved once there is room', async () => {
+  let refusals = 1
+  refuseFilm(() => refusals-- > 0)
+  try {
+    const said: boolean[] = []
+    const writer = await openVideoWriter('full.webm', (saving) => said.push(saving))
+    for (const part of ['one-', 'two-', 'three']) writer.write(new Blob([part]))
+    expect(await writer.close()).toBe(13)
+    expect(said).toEqual([false, true])
+    expect(await (await readVideo(ref('full.webm')))?.text()).toBe('one-two-three')
+  } finally {
+    vi.restoreAllMocks()
+  }
+})
+
+test('when the storage stays full, what was filmed before is kept, by either recorder', async () => {
+  let full = false
+  refuseFilm(() => full)
+  try {
+    const said: boolean[] = []
+    const onSaving = (saving: boolean) => said.push(saving)
+    const writer = await openVideoWriter('kept.webm', onSaving)
+    writer.write(new Blob(['one-']))
+    const sink = await openVideoSink('kept.mp4', onSaving)
+    const muxer = sink.stream.getWriter()
+    const bytes = (text: string) => new TextEncoder().encode(text)
+    await muxer.write({ type: 'write', data: bytes('one-'), position: 0 })
+    full = true
+    writer.write(new Blob(['two']))
+    await muxer.write({ type: 'write', data: bytes('two'), position: 4 })
+    await muxer.close()
+    expect([await writer.close(), await sink.saved]).toEqual([4, 4])
+    expect(said).toEqual([false, false])
+    expect(await (await readVideo(ref('kept.webm')))?.text()).toBe('one-')
+    expect(await (await readVideo(ref('kept.mp4')))?.text()).toBe('one-')
+  } finally {
+    vi.restoreAllMocks()
+  }
+})

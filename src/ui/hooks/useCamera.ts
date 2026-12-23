@@ -12,9 +12,19 @@ function handled<T>(p: Promise<T>): Promise<T> {
   return p
 }
 
-/** `not-recording`: the preview runs but the recording could not start. */
+/**
+ * `not-recording`: the preview runs but the recording could not start.
+ * `not-saving`: it runs, but the storage refuses the film for now.
+ */
 export type CameraStatus =
-  'off' | 'starting' | 'on' | 'recording' | 'not-recording' | 'blocked' | 'unavailable'
+  | 'off'
+  | 'starting'
+  | 'on'
+  | 'recording'
+  | 'not-recording'
+  | 'not-saving'
+  | 'blocked'
+  | 'unavailable'
 
 interface Options {
   enabled: boolean
@@ -74,6 +84,9 @@ export function useCamera({ enabled, name, overlay, audioTrack, onRecording }: O
           audioTrack: opts.current.audioTrack(),
           overlay: () => opts.current.overlay,
           name: `${opts.current.name}-${(partNumber.current += 1)}`,
+          onSaving: (saving) => {
+            if (!cancelled) setPhase(saving ? 'recording' : 'not-saving')
+          },
         })
       } catch {
         // The camera works; only the recording does not.
