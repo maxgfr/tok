@@ -148,6 +148,25 @@ function db(): Promise<IDBPDatabase<TokDB>> {
   return dbPromise
 }
 
+// Tabs of tok tell each other that sessions changed. The name carries the app's: every app of
+// maxgfr.github.io can listen. Nothing is sent but the fact, and a tab only reads in answer.
+const CHANGES = 'tok-sessions'
+
+function tellOtherTabs(): void {
+  if (typeof BroadcastChannel === 'undefined') return
+  const channel = new BroadcastChannel(CHANGES)
+  channel.postMessage('changed')
+  channel.close()
+}
+
+/** Calls back when sessions were changed, in any tab. Returns the way to stop. */
+export function onSessionsChanged(listener: () => void): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => {}
+  const channel = new BroadcastChannel(CHANGES)
+  channel.onmessage = () => listener()
+  return () => channel.close()
+}
+
 /** Saves the session and its summary together. */
 export async function saveSession(session: SessionRecord): Promise<void> {
   const tx = (await db()).transaction(['sessions', 'summaries'], 'readwrite')
@@ -218,10 +237,14 @@ export const savePlayed = (
  * Changes a session as it is stored now, in one transaction: another tab may
  * have corrected it since this one read it. Undefined when it was deleted.
  */
-export const updateSession = (
+export async function updateSession(
   id: string,
   change: (session: SessionRecord) => SessionRecord,
-): Promise<SessionRecord | undefined> => changeStored(id, (stored) => stored && change(stored))
+): Promise<SessionRecord | undefined> {
+  const next = await changeStored(id, (stored) => stored && change(stored))
+  tellOtherTabs()
+  return next
+}
 
 /** Every session's summary, newest first: what History and the verdicts read. */
 export async function listSummaries(): Promise<SessionSummary[]> {
@@ -246,6 +269,7 @@ export async function deleteSession(id: string): Promise<void> {
     tx.objectStore('summaries').delete(id),
     tx.done,
   ])
+  tellOtherTabs()
 }
 
 /** The fallback too when the browser gives tok no storage: it can still be played with. */
@@ -300,6 +324,7 @@ export async function clearAll(): Promise<void> {
   const tx = (await db()).transaction(stores, 'readwrite')
   await Promise.all([...stores.map((name) => tx.objectStore(name).clear()), tx.done])
   beforeImport = null
+  tellOtherTabs()
 }
 
 export async function putVideoBlob(key: string, blob: Blob): Promise<void> {
@@ -607,6 +632,7 @@ export async function importAll(value: unknown): Promise<ImportResult> {
       written: setting,
     })),
   }
+  tellOtherTabs()
   const settingsSkipped = Object.keys(value.settings).length - settings.length
   return {
     sessions: valid.length,
@@ -646,6 +672,7 @@ export async function undoImport(): Promise<number> {
     tx.done,
   ])
   beforeImport = null
+  tellOtherTabs()
   return sessions.length - mySessions.length + settings.length - mySettings.length
 }
 

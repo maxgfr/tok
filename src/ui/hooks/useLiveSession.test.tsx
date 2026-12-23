@@ -482,3 +482,30 @@ test('what was deleted in another tab does not come back with the next rally', a
   expect(ended).toBeNull()
   expect(await kept()).toBeNull()
 })
+
+test('a correction made in another window outlives this one being hidden mid-rally', async () => {
+  const config = { ...DEFAULT_CONFIG, input: 'manual' as const }
+  const { result } = renderHook(() => useLiveSession(config, ['manual']))
+  const { id } = result.current
+  const kept = async () => (await getSession(id))?.rallies.map((r) => r.count ?? r.hits.length)
+  const pause = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+  try {
+    act(() => {
+      for (let i = 0; i < 4; i += 1) result.current.tap()
+      result.current.endRally()
+    })
+    await waitFor(async () => expect(await kept()).toEqual([4]))
+    await pause()
+    // Both windows are in view: this one is not hidden and shown again in between.
+    await updateSession(id, (s) => ({ ...s, rallies: s.rallies.map((r) => ({ ...r, count: 9 })) }))
+    await pause()
+    act(() => {
+      for (let i = 0; i < 2; i += 1) result.current.tap()
+    })
+    act(() => show('hidden'))
+    await waitFor(async () => expect((await kept())?.length).toBe(2))
+    expect(await kept()).toEqual([9, 2])
+  } finally {
+    Reflect.deleteProperty(document, 'visibilityState')
+  }
+})

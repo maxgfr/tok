@@ -95,3 +95,31 @@ if (typeof window.requestAnimationFrame !== 'function') {
     window.setTimeout(() => callback(performance.now()), 16)
   window.cancelAnimationFrame = (handle: number): void => window.clearTimeout(handle)
 }
+
+// -- Broadcast channel -------------------------------------------------------
+// jsdom has none, and Node's own builds its events from Node's Event class, not
+// the page's: messages between the channels of one page are enough here.
+const channels = new Set<TestChannel>()
+
+class TestChannel {
+  onmessage: ((event: { data: unknown }) => void) | null = null
+  name: string
+
+  constructor(name: string) {
+    this.name = name
+    channels.add(this)
+  }
+
+  postMessage(data: unknown): void {
+    const others = [...channels].filter((c) => c !== this && c.name === this.name)
+    for (const channel of others) {
+      setTimeout(() => channels.has(channel) && channel.onmessage?.({ data }), 0)
+    }
+  }
+
+  close(): void {
+    channels.delete(this)
+  }
+}
+
+globalThis.BroadcastChannel = TestChannel as unknown as typeof BroadcastChannel

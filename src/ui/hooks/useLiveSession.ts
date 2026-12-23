@@ -18,6 +18,7 @@ import {
   deleteSession,
   getSession,
   listSummaries,
+  onSessionsChanged,
   savePlayed,
   saveSession,
   withChangesElsewhere,
@@ -273,6 +274,21 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
     for (const rally of saved?.rallies ?? []) seen.current.add(rally.startedAt)
     return saved
   }, [])
+
+  // Read again as soon as another tab changes it: the write made when the page is hidden goes
+  // by this, and has no time to read.
+  useEffect(
+    () =>
+      onSessionsChanged(() => {
+        getSession(id).then(
+          (session) => {
+            stored.current = session
+          },
+          () => {},
+        )
+      }),
+    [id],
+  )
 
   // Persist as rallies complete, so a crash or a closed tab loses at most one rally.
   useEffect(() => {
