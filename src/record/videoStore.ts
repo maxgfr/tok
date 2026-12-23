@@ -19,10 +19,10 @@ import {
 } from '../store/db.ts'
 import { heldSessions } from './hold.ts'
 
-// The OPFS root belongs to the whole origin, and maxgfr.github.io serves many
-// apps: the directory carries the app's name. Earlier versions wrote to a
-// generic `recordings` directory another app may use too, so in there only
-// files a session points to are ever touched.
+// The OPFS root belongs to the whole origin, and the old address, on
+// maxgfr.github.io, shared it with other apps: the directory carries the app's
+// name. Earlier versions wrote to a generic `recordings` directory another app
+// may use too, so in there only files a session points to are ever touched.
 const DIR = 'tok-recordings'
 const LEGACY_DIR = 'recordings'
 

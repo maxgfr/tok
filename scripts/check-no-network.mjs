@@ -24,7 +24,7 @@ const ALLOWED_HOSTS = [
   ['tailwindcss.com', 'license banner comment at the top of the generated stylesheet'],
   ['bit.ly', 'Workbox console.warn documentation link (bit.ly/wb-precache)'],
   ['w3.org', 'XML/SVG namespace declarations, never dereferenced'],
-  ['maxgfr.github.io', "the app's own canonical address in meta tags and the manifest"],
+  ['maxgfr.github.io', 'the old address, which move.html opens in a window to copy its data'],
   ['www.webmproject.org', 'Mediabunny: VP9 codec-string spec link inside a thrown Error message'],
   [
     'aomediacodec.github.io',

@@ -20,7 +20,7 @@ Success: a count they trust without touching the phone, and a record they want t
 
 ## Positioning
 
-Fully local: microphone, accelerometer and camera are processed on the device; nothing is uploaded, no account. A PWA installed from https://maxgfr.github.io/tok/.
+Fully local: microphone, accelerometer and camera are processed on the device; nothing is uploaded, no account. A PWA installed from https://tok.maxgfr.fr/.
 
 ## Operating Context
 

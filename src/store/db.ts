@@ -148,8 +148,8 @@ function db(): Promise<IDBPDatabase<TokDB>> {
   return dbPromise
 }
 
-// Tabs of tok tell each other that sessions changed. The name carries the app's: every app of
-// maxgfr.github.io can listen. Nothing is sent but the fact, and a tab only reads in answer.
+// Tabs of tok tell each other that sessions changed. The name carries the app's: at the old
+// address other apps could listen. Nothing is sent but the fact, and a tab only reads in answer.
 const CHANGES = 'tok-sessions'
 
 function tellOtherTabs(): void {

@@ -17,13 +17,13 @@ const fakeMic = (file: string) => ({
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,
-  use: { baseURL: 'http://localhost:4174/tok/', viewport: { width: 390, height: 844 } },
+  use: { baseURL: 'http://localhost:4174/', viewport: { width: 390, height: 844 } },
   webServer: {
     // CI hands over the build the gates already passed; locally, build first.
     command: process.env.CI
       ? 'pnpm preview --port 4174 --strictPort'
       : 'pnpm build && pnpm preview --port 4174 --strictPort',
-    url: 'http://localhost:4174/tok/',
+    url: 'http://localhost:4174/',
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },

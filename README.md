@@ -2,7 +2,7 @@
 
 Local-first rally & score counter for volleyball, beach rackets, table tennis and more — count every hit by hand or with earbuds, let sound, motion and camera try it for you (experimental), and film your sessions. No account, no server.
 
-**Live:** https://maxgfr.github.io/tok/ — install it from the browser menu ("Add to Home Screen") and it works offline.
+**Live:** https://tok.maxgfr.fr/ — install it from the browser menu ("Add to Home Screen") and it works offline.
 
 ## What it does
 

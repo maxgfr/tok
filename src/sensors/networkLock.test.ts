@@ -14,7 +14,7 @@ function scope() {
     fetch,
     XMLHttpRequest: XHR,
     navigator: { sendBeacon },
-    location: { origin: 'https://maxgfr.github.io' },
+    location: { origin: 'https://tok.maxgfr.fr' },
   }
   lockToOrigin(s as never)
   return { s: s as unknown as typeof s & { fetch: typeof fetch }, fetch, sendBeacon }
@@ -23,7 +23,7 @@ function scope() {
 describe('lockToOrigin', () => {
   test('same-origin fetches go through', async () => {
     const { s, fetch } = scope()
-    await s.fetch('/tok/models/efficientdet_lite0.tflite')
+    await s.fetch('/models/efficientdet_lite0.tflite')
     expect(fetch).toHaveBeenCalled()
   })
 
@@ -39,8 +39,8 @@ describe('lockToOrigin', () => {
     const { s } = scope()
     const xhr = new s.XMLHttpRequest()
     expect(() => xhr.open('POST', 'https://example.com/x')).toThrow(/blocked/i)
-    xhr.open('GET', '/tok/x')
-    expect(xhr.opened).toBe('/tok/x')
+    xhr.open('GET', '/x')
+    expect(xhr.opened).toBe('/x')
   })
 
   test('beacons are never sent', () => {

@@ -7,10 +7,9 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
-// Project pages live under https://maxgfr.github.io/tok/, so every asset URL
-// must be prefixed. Routing is hash-based, which keeps deep links working
-// without a 404 fallback.
-const BASE = '/tok/'
+// The site has its own domain, https://tok.maxgfr.fr/, and sits at its root.
+// Routing is hash-based, which keeps deep links working without a 404 fallback.
+const BASE = '/'
 
 // The privacy promise, enforced by the browser rather than asserted in a README.
 // `connect-src 'self'` is what makes it real: even a dependency that decided to
@@ -134,8 +133,11 @@ export default defineConfig({
         // runs them are several MB and only needed by people who turn the camera
         // on — they are cached on first use instead of being forced on every install.
         globPatterns: ['**/*.{js,css,html,svg,png,ico,txt,woff2,webmanifest}'],
-        globIgnores: ['models/**', '**/vision.worker-*.js'],
+        // move.html copies the data of the old address: a page of its own, always
+        // from the network, never answered with the app's.
+        globIgnores: ['models/**', '**/vision.worker-*.js', 'move.html'],
         navigateFallback: `${BASE}index.html`,
+        navigateFallbackDenylist: [/^\/move\.html/],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         runtimeCaching: [
           {
