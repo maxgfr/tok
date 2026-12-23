@@ -72,9 +72,10 @@ export async function startEncoder({
 }): Promise<Encoder> {
   const output = new Output({
     format: new Mp4OutputFormat({ fastStart: 'fragmented' }),
-    // 1 MiB, not the default 16: each chunk is saved as it comes (IndexedDB),
-    // so a crash loses seconds of video, not the last minute.
-    target: new StreamTarget(stream, { chunked: true, chunkSize: 2 ** 20 }),
+    // Not `chunked`: that holds the film back until a chunk is full, and a tab
+    // closed before the first one keeps nothing. Each fragment (a second or two)
+    // is written as soon as it ends.
+    target: new StreamTarget(stream),
   })
   const video = new CanvasSource(canvas, {
     codec: codecs.video,

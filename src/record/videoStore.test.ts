@@ -67,6 +67,35 @@ test('a recording the tab died writing (an empty OPFS file) reads as no video', 
   }
 })
 
+test('what was filmed before the tab closed is there, even where OPFS can be written', async () => {
+  // As in browsers: a file being written stays empty until it is closed.
+  const handle = {
+    getFile: async () => new File([], 'f'),
+    createWritable: async () => ({ write: async () => {}, close: async () => {} }),
+  }
+  const dir = { getFileHandle: async () => handle }
+  vi.stubGlobal('navigator', {
+    storage: { getDirectory: async () => ({ getDirectoryHandle: async () => dir }) },
+  })
+  try {
+    const sink = await openVideoSink('mp4.mp4')
+    const data = new TextEncoder().encode('film')
+    await sink.stream.getWriter().write({ type: 'write', data, position: 0 })
+    const writer = await openVideoWriter('rec.webm')
+    writer.write(new Blob(['film']))
+    await new Promise((r) => setTimeout(r, 20))
+    // Neither was closed.
+    for (const [file, { store }] of [
+      ['mp4.mp4', sink],
+      ['rec.webm', writer],
+    ] as const) {
+      expect(await (await readVideo({ ...ref(file), store }))?.text()).toBe('film')
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 test('deleting a recording removes its chunks', async () => {
   const writer = await openVideoWriter('c.webm')
   writer.write(new Blob(['x']))

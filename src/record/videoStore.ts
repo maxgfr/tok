@@ -1,7 +1,9 @@
-// Where recordings live. OPFS when the browser can stream into it; otherwise
-// (iOS) each chunk goes to IndexedDB as it comes and the file is put back
-// together when read. Either way a long session never sits in RAM. Appended
-// chunks come from MediaRecorder, positioned ones from the MP4 muxer.
+// Where recordings live: each chunk goes to IndexedDB as it comes and the file
+// is put back together when read, so a long session never sits in RAM and a tab
+// closed while filming keeps all but the last seconds. (Earlier versions wrote
+// to OPFS where they could, but a file there stays empty until it is closed:
+// those recordings are still read, moved and deleted here.) Appended chunks
+// come from MediaRecorder, positioned ones from the MP4 muxer.
 
 import {
   deleteVideoBlob,
@@ -74,26 +76,6 @@ async function moveLegacyRecordings(keep: ReadonlySet<string>): Promise<void> {
 }
 
 export async function openVideoWriter(file: string): Promise<VideoWriter> {
-  const dir = await recordingsDir()
-  const handle = dir ? await dir.getFileHandle(file, { create: true }) : null
-  if (handle && 'createWritable' in handle) {
-    const writable = await handle.createWritable()
-    let bytes = 0
-    // Writes are queued so chunks land in order even when they arrive fast.
-    let queue: Promise<void> = Promise.resolve()
-    return {
-      store: 'opfs',
-      write: (chunk) => {
-        bytes += chunk.size
-        queue = queue.then(() => writable.write(chunk))
-      },
-      close: async () => {
-        await queue
-        await writable.close()
-        return bytes
-      },
-    }
-  }
   let seq = 0
   let bytes = 0
   let queue: Promise<void> = Promise.resolve()
@@ -140,34 +122,6 @@ export async function openVideoSink(file: string): Promise<VideoSink> {
     size = Math.max(size, chunk.position + chunk.data.byteLength)
   }
 
-  const dir = await recordingsDir()
-  const handle = dir ? await dir.getFileHandle(file, { create: true }) : null
-  if (handle && 'createWritable' in handle) {
-    const writable = await handle.createWritable()
-    return {
-      store: 'opfs',
-      saved,
-      stream: new WritableStream<VideoChunk>({
-        write: async (chunk) => {
-          grow(chunk)
-          await writable.write({
-            type: 'write',
-            position: chunk.position,
-            data: chunk.data as Uint8Array<ArrayBuffer>,
-          })
-        },
-        close: async () => {
-          await writable.close()
-          resolveSaved(size)
-        },
-        abort: async (reason) => {
-          await writable.abort(reason)
-          rejectSaved(reason)
-        },
-      }),
-    }
-  }
-  // iOS: each write goes to IndexedDB as it comes.
   let seq = 0
   return {
     store: 'idb',
