@@ -8,7 +8,13 @@ import {
   type LiveState,
 } from '../../engine/live.ts'
 import { idleRally, type RallyConfig } from '../../engine/rally.ts'
-import { replay, type MatchView, type ScoringRules, type Side } from '../../engine/scoring/index.ts'
+import {
+  other,
+  replay,
+  type MatchView,
+  type ScoringRules,
+  type Side,
+} from '../../engine/scoring/index.ts'
 import { sport, type SportPreset } from '../../engine/sports.ts'
 import { judgeRally } from '../../engine/judge.ts'
 import { countHits, rallyCount, summarize, type SessionLike } from '../../engine/stats.ts'
@@ -88,6 +94,9 @@ export interface LiveSession {
   undoRestart: () => void
   point: (side: Side) => void
   undoPoint: () => void
+  /** Which team is on the first half of the match board. Only the view turns: a team keeps its points. */
+  first: Side
+  swapSides: () => void
   /** Ends and saves the session. Rejects with `SessionNotSaved` when the storage refuses it. */
   finish: (extra?: Partial<SessionRecord>) => Promise<string | null>
   /**
@@ -277,6 +286,8 @@ export function useLiveSession(
   const [videos, setVideos] = useState<VideoRef[]>(resume?.videos ?? [])
   const addVideo = useCallback((ref: VideoRef) => setVideos((v) => [...v, ref]), [])
   const [saveFailed, setSaveFailed] = useState(false)
+  // Saved with the rest: taken up again the other way round, a tap would give the point to the wrong team.
+  const [first, setFirst] = useState<Side>(resume?.live?.first === 'B' ? 'B' : 'A')
 
   const record = useCallback(
     (endedAt: number | null, rallies: Rally[], open?: number): SessionRecord => ({
@@ -293,10 +304,16 @@ export function useLiveSession(
           : null,
       ...(videos.length ? { videos } : {}),
       ...(endedAt === null
-        ? { live: { input: config.input, ...(open === undefined ? {} : { open }) } }
+        ? {
+            live: {
+              input: config.input,
+              ...(open === undefined ? {} : { open }),
+              ...(first === 'B' ? { first } : {}),
+            },
+          }
         : {}),
     }),
-    [id, config, startedAt, stableSensors, rules, videos],
+    [id, config, startedAt, stableSensors, rules, videos, first],
   )
 
   const savePlay = useCallback(
@@ -516,6 +533,8 @@ export function useLiveSession(
       buzz(15)
     },
     undoPoint: () => dispatch({ type: 'undoPoint' }),
+    first,
+    swapSides: () => setFirst(other),
     finish,
     discard,
     addVideo,

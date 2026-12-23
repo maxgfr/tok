@@ -690,8 +690,7 @@ const SIDE_TONE: Record<Side, string> = { A: 'text-side-a', B: 'text-side-b' }
 function MatchBoard({ session, config }: { session: LiveSession; config: LiveConfig }) {
   const match = session.match!
   const tennis = match.games !== null
-  // Which team is on the first half of the screen. Only the view turns: a team keeps its colour and its points.
-  const [first, setFirst] = useState<Side>('A')
+  const { first } = session
   const second = other(first)
   const half = (side: Side) => (
     <button
@@ -775,7 +774,7 @@ function MatchBoard({ session, config }: { session: LiveSession; config: LiveCon
         </p>
         <button
           type="button"
-          onClick={() => setFirst(second)}
+          onClick={session.swapSides}
           aria-label="Swap sides"
           title="Swap sides: the teams changed ends"
           className="ml-auto grid size-11 place-items-center rounded-lg text-chalk-dim hover:text-chalk landscape:ml-0"

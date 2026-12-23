@@ -193,6 +193,21 @@ test('a session another tab is playing is not offered', async () => {
   expect((await getSession('m'))?.endedAt).toBeNull()
 })
 
+test('a match taken up again keeps the teams on the sides they swapped to', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('radio', { name: /keep score/i }))
+  await user.click(screen.getByRole('button', { name: /start table tennis/i }))
+  const halves = () =>
+    screen.getAllByRole('button', { name: /^Point to/ }).map((b) => b.getAttribute('aria-label'))
+  await user.click(await screen.findByRole('button', { name: /^Point to Me/ }))
+  await user.click(screen.getByRole('button', { name: 'Swap sides' }))
+  await reload()
+  await user.click((await offer()).getByRole('button', { name: 'Keep playing' }))
+  await screen.findByRole('button', { name: 'Swap sides' })
+  expect(halves()).toEqual(['Point to You. Score 0', 'Point to Me. Score 1'])
+})
+
 test('an unfinished session tok cannot read does not stop it from opening', async () => {
   await saveSession({
     ...played('broken', 2000),

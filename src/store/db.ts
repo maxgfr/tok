@@ -36,6 +36,8 @@ export interface LiveMark {
   input: 'auto' | 'manual'
   /** Start of the rally still being played, if there is one: the last of the session. */
   open?: number
+  /** The team on the first half of the match board, once they changed ends. */
+  first?: 'B'
 }
 
 export interface VideoRef {
