@@ -308,6 +308,19 @@ describe('import can be trusted with what is already here', () => {
     expect((await exportAll()).settings).toEqual({ 'goal:padel': 40 })
   })
 
+  test('counts no rally can reach are left out, and the sessions kept', async () => {
+    const counted = (id: string, startedAt: number, count: number) => {
+      const s = session(id, startedAt)
+      return { ...s, rallies: [{ ...s.rallies[0]!, count }] }
+    }
+    const result = await importAll(
+      file([counted('huge', 4000, 1e308), counted('half', 3000, 2.5), counted('fine', 2000, 40)]),
+    )
+    expect(result).toEqual({ sessions: 3, skipped: 0, countsDropped: 2 })
+    // One hit each in the first two: what was heard counts again.
+    expect((await listSummaries()).map((s) => s.rallyCounts)).toEqual([[1], [1], [40]])
+  })
+
   test('rules that would take the place of what the score is counted by are left out', async () => {
     const result = await importAll(
       file([], {

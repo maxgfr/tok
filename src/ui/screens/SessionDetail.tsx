@@ -3,7 +3,7 @@ import { ArrowLeft, Film, Pencil, Trash2 } from 'lucide-react'
 import { matchPoints } from '../../engine/live.ts'
 import { replay } from '../../engine/scoring/index.ts'
 import { sport } from '../../engine/sports.ts'
-import { rallyCount, tempo } from '../../engine/stats.ts'
+import { isPlayerCount, MAX_COUNT, rallyCount, tempo } from '../../engine/stats.ts'
 import type { Rally } from '../../engine/types.ts'
 import { deleteVideo } from '../../record/videoStore.ts'
 import { deleteSession, getSession, updateSession, type SessionRecord } from '../../store/db.ts'
@@ -11,9 +11,6 @@ import { RallyBars } from '../components/RallyBars.tsx'
 import { StorageBlocked } from '../components/StorageBlocked.tsx'
 import { capital, fmtDate, fmtDuration, fmtTime, plural } from '../format.ts'
 import { go } from '../router.ts'
-
-/** Far beyond any real rally, and short enough for every screen that shows it. */
-const MAX_COUNT = 99_999
 
 export function SessionDetail({ id }: { id: string }) {
   const [session, setSession] = useState<SessionRecord | null | undefined>(undefined)
@@ -279,7 +276,7 @@ export function SessionDetail({ id }: { id: string }) {
                           e.preventDefault()
                           // Number, not parseInt: "1e3" is a thousand, not 1.
                           const n = Number(editing.draft)
-                          if (editing.draft && Number.isInteger(n) && n >= 0 && n <= MAX_COUNT) {
+                          if (editing.draft && isPlayerCount(n)) {
                             void correct(i, n)
                           }
                         }}

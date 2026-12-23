@@ -85,7 +85,7 @@ export function Settings() {
 
   const doImport = async (file: File) => {
     try {
-      const { sessions, skipped, replaced, settingsSkipped } = await importAll(
+      const { sessions, skipped, replaced, countsDropped, settingsSkipped } = await importAll(
         JSON.parse(await file.text()),
       )
       say(
@@ -94,6 +94,8 @@ export function Settings() {
           replaced &&
             `${replaced} of them ${plural(replaced, 'was', 'were')} different here and got replaced.`,
           skipped && `Skipped ${skipped} this version cannot read.`,
+          countsDropped &&
+            `Left out ${countsDropped} corrected ${plural(countsDropped, 'count', 'counts')} no rally can reach.`,
           settingsSkipped &&
             `Left out ${settingsSkipped} ${plural(settingsSkipped, 'setting', 'settings')} it cannot use.`,
         ]

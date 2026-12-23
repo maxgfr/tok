@@ -26,6 +26,13 @@ export function countHits(hits: readonly Hit[], soundsPerHit: 1 | 2): number {
   return manual + (sensed ? Math.max(1, Math.floor(sensed / soundsPerHit)) : 0)
 }
 
+/** Far beyond any real rally, and short enough for every screen that shows it. */
+export const MAX_COUNT = 99_999
+
+/** A count a player can give a rally. */
+export const isPlayerCount = (count: unknown): count is number =>
+  typeof count === 'number' && Number.isInteger(count) && count >= 0 && count <= MAX_COUNT
+
 /** A rally's count: the player's correction if they made one, else its hits. */
 export const rallyCount = (rally: Rally, soundsPerHit: 1 | 2): number =>
   rally.count ?? countHits(rally.hits, soundsPerHit)

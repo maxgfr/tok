@@ -5,7 +5,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Side, ScoringRules } from '../engine/scoring/index.ts'
 import { sport, SPORTS, type Mode, type SportId } from '../engine/sports.ts'
-import { rallyCount, type SessionLike } from '../engine/stats.ts'
+import { isPlayerCount, rallyCount, type SessionLike } from '../engine/stats.ts'
 import type { Rally, SensorKind } from '../engine/types.ts'
 
 /** The score itself is derived from the rallies' winners (engine/live.ts). */
@@ -466,6 +466,19 @@ function isSession(value: unknown): value is SessionRecord {
   )
 }
 
+/** The session without the counts no rally can reach: its hits count again. */
+function withRealCounts(session: SessionRecord): SessionRecord {
+  const rallies = session.rallies.map((rally) => {
+    if (rally.count === undefined || isPlayerCount(rally.count)) return rally
+    const { count: _count, ...rest } = rally
+    return rest
+  })
+  return { ...session, rallies }
+}
+
+const oddCounts = (session: SessionRecord): number =>
+  session.rallies.filter((r) => r.count !== undefined && !isPlayerCount(r.count)).length
+
 /** What the last import wrote, and over what, for Undo. Kept while tok is open, whatever the screen. */
 let beforeImport: {
   sessions: { before: SessionRecord | undefined; written: SessionRecord }[]
@@ -496,6 +509,8 @@ export interface ImportResult {
   skipped: number
   /** Sessions this device had in another state: Undo brings them back. */
   replaced?: number
+  /** Corrected counts no rally can reach, left out: the hits count instead. */
+  countsDropped?: number
   /** Settings left out because tok cannot use them. */
   settingsSkipped?: number
 }
@@ -511,7 +526,8 @@ export async function importAll(value: unknown): Promise<ImportResult> {
     throw new Error('This backup comes from a newer version of tok. Update tok, then import it.')
   }
   const readable = value.sessions.filter(isSession)
-  const valid = withOwnIds(readable)
+  const countsDropped = readable.reduce((n, session) => n + oddCounts(session), 0)
+  const valid = withOwnIds(readable.map(withRealCounts))
   const settings = Object.entries(value.settings).filter(isSetting)
   // Read and written in one transaction: Undo has exactly what was replaced.
   const tx = (await db()).transaction(['sessions', 'summaries', 'settings'], 'readwrite')
@@ -547,6 +563,7 @@ export async function importAll(value: unknown): Promise<ImportResult> {
     sessions: valid.length,
     skipped: value.sessions.length - readable.length,
     ...(replaced ? { replaced } : {}),
+    ...(countsDropped ? { countsDropped } : {}),
     ...(settingsSkipped ? { settingsSkipped } : {}),
   }
 }
