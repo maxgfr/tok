@@ -84,7 +84,7 @@ export function App() {
             {route.name === 'history' && <History />}
             {route.name === 'session' && <SessionDetail key={route.id} id={route.id} />}
             {route.name === 'settings' && <Settings />}
-            {route.name === 'replay' && <Replay id={route.id} />}
+            {route.name === 'replay' && <Replay key={route.id} id={route.id} />}
           </Suspense>
         </ScreenBoundary>
       </div>
