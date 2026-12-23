@@ -40,6 +40,23 @@ export const initialLive = (): LiveState => ({
   discarded: null,
 })
 
+/**
+ * A session taken up again. `open`: the start of the rally that was still being played. It goes on,
+ * unless it was deleted or given a point or a count since.
+ */
+export function resumedLive(rallies: Rally[], open: number | undefined): LiveState {
+  const last = rallies.at(-1)
+  const goesOn =
+    !!last?.hits.length && last.startedAt === open && !last.winner && last.count === undefined
+  const done = goesOn ? rallies.slice(0, -1) : rallies
+  return {
+    ...initialLive(),
+    rally: goesOn ? { phase: 'rally', hits: last.hits } : idleRally(),
+    rallies: done,
+    awaitingWinner: done.some((r) => !r.winner),
+  }
+}
+
 export const matchPoints = (rallies: readonly Rally[]): Side[] =>
   rallies.flatMap((r) => (r.winner ? [r.winner] : []))
 

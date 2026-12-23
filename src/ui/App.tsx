@@ -1,14 +1,16 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { BottomNav } from './components/BottomNav.tsx'
 import { ScreenBoundary } from './components/ScreenBoundary.tsx'
+import { UnfinishedNotice } from './components/UnfinishedNotice.tsx'
 import { UpdatePrompt } from './components/UpdatePrompt.tsx'
 import { holdRecordings } from '../record/hold.ts'
-import { saveSession, type VideoRef } from '../store/db.ts'
-import type { LiveConfig } from './config.ts'
+import { saveSession, type SessionRecord, type VideoRef } from '../store/db.ts'
+import { DEFAULT_CONFIG, type LiveConfig } from './config.ts'
 import { plural } from './format.ts'
 import { go, useRoute } from './router.ts'
 import { Home } from './screens/Home.tsx'
 import type { SessionNotSaved } from './hooks/useLiveSession.ts'
+import { useUnfinished } from './hooks/useUnfinished.ts'
 import type { ThrownAway } from './screens/Live.tsx'
 
 // Home opens the app; every other screen loads when first visited.
@@ -26,6 +28,20 @@ const Loading = () => <main className="flex-1" />
 export function App() {
   const route = useRoute()
   const [config, setConfig] = useState<LiveConfig | null>(null)
+  // Cut short by a closed tab or a reload, and offered back on the setup screen.
+  const [unfinished] = useUnfinished()
+  const [resumed, setResumed] = useState<SessionRecord | undefined>()
+  const resume = (session: SessionRecord) => {
+    setResumed(session)
+    setConfig({
+      sportId: session.sportId,
+      mode: session.mode,
+      input: session.live?.input === 'auto' ? 'auto' : 'manual',
+      names: session.match?.names ?? DEFAULT_CONFIG.names,
+      firstServer: session.match?.firstServer ?? DEFAULT_CONFIG.firstServer,
+    })
+    go('/live')
+  }
 
   // Setting up a session: have the live screen ready by the time Start is tapped.
   useEffect(() => {
@@ -41,6 +57,7 @@ export function App() {
     else if (shown.current && route.name !== 'live') {
       shown.current = false
       setConfig(null)
+      setResumed(undefined)
     }
   }, [onLive, route.name])
 
@@ -70,7 +87,7 @@ export function App() {
     }
   }, [unsaved])
 
-  // A reload (or a link) on the live screen goes back to setup rather than guessing.
+  // A reload (or a link) on the live screen goes back to setup, where the session is offered.
   const lostSession = route.name === 'live' && !config
   useEffect(() => {
     if (lostSession) go('/', { replace: true })
@@ -82,8 +99,9 @@ export function App() {
       <ScreenBoundary>
         <Suspense fallback={<div className="fixed inset-0 bg-slate" />}>
           <Live
-            key={JSON.stringify(config)}
+            key={resumed?.id ?? JSON.stringify(config)}
             config={config}
+            resume={resumed}
             onThrownAway={setThrown}
             onNotSaved={(failure) => setUnsaved((all) => [...all, failure])}
           />
@@ -108,6 +126,14 @@ export function App() {
       </div>
       {thrown && route.name === 'home' && (
         <ThrownAwayNotice thrown={thrown} onRestored={() => setThrown(null)} />
+      )}
+      {unfinished && !thrown && route.name === 'home' && (
+        <UnfinishedNotice
+          key={unfinished.id}
+          session={unfinished}
+          onResume={resume}
+          onThrownAway={(session) => setThrown({ session, videos: session.videos ?? [] })}
+        />
       )}
       {unsaved[0] && (
         <NotSavedNotice

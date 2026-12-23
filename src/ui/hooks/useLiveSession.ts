@@ -3,6 +3,7 @@ import {
   initialLive,
   liveStep,
   matchPoints,
+  resumedLive,
   type LiveAction,
   type LiveState,
 } from '../../engine/live.ts'
@@ -103,7 +104,15 @@ export interface LiveSession {
 /** Epoch ms. Sensor timestamps are converted to it (device/clock.ts). */
 export const now = (): number => Date.now()
 
-export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveSession {
+/** A rally being played is saved at most this often: a crash loses no more of it. */
+export const OPEN_SAVE_MS = 2000
+
+/** `resume`: a session cut short, as stored, to go on with. */
+export function useLiveSession(
+  config: LiveConfig,
+  sensors: SensorKind[],
+  resume?: SessionRecord,
+): LiveSession {
   const preset = sport(config.sportId)
   // Seconds of silence that end a rally, if the player asked for it (Settings).
   const [autoEnd, setAutoEnd] = useState(0)
@@ -112,10 +121,12 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
   }, [config.sportId])
   // The match rules the player set for this sport (Settings), else the official ones.
   // The score is replayed from the points, so rules that load a moment late still apply.
-  const [rules, setRules] = useState<ScoringRules | null>(preset.scoring)
+  // A match taken up again keeps the rules it was started with.
+  const startedWith = resume?.match?.rules
+  const [rules, setRules] = useState<ScoringRules | null>(startedWith ?? preset.scoring)
   useEffect(() => {
-    void loadRules(config.sportId).then(setRules)
-  }, [config.sportId])
+    if (!startedWith) void loadRules(config.sportId).then(setRules)
+  }, [config.sportId, startedWith])
   const rallyConfig = useMemo<RallyConfig>(
     () => ({
       // 0: rallies end only when the player says so.
@@ -147,21 +158,21 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
       return endedLast ? { ...next, rally: idleRally() } : next
     },
     undefined,
-    initialLive,
+    () => (resume ? resumedLive(resume.rallies, resume.live?.open) : initialLive()),
   )
   const over = isOver(state)
-  const [id] = useState(() => crypto.randomUUID())
-  const [startedAt] = useState(() => Date.now())
+  const [id] = useState(() => resume?.id ?? crypto.randomUUID())
+  const [startedAt] = useState(() => resume?.startedAt ?? Date.now())
   // Every earlier session: null until loaded, and no verdict before then (a
   // record judged against nothing is a false "New record").
   const [earlier, setEarlier] = useState<SessionLike[] | null>(null)
   const [verdict, setVerdict] = useState<RallyVerdict | null>(null)
-  const savedOnce = useRef(false)
+  const savedOnce = useRef(!!resume)
   // The session as last read back from storage, with what other tabs did to it.
-  const stored = useRef<SessionRecord | undefined>(undefined)
+  const stored = useRef(resume)
   // The finished rallies saved so far. One of them that is stored no more was deleted in
   // another tab: a finished rally never leaves this one to come back later.
-  const seen = useRef(new Set<number>())
+  const [seen] = useState(() => new Set(state.rallies.map((r) => r.startedAt)))
   // Once finish() has started, it owns the last write.
   const finishing = useRef(false)
   // A new array with the same sensors must not look like a change.
@@ -263,12 +274,12 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
   ])
 
   // Recordings being made: the session points to their files while they are written.
-  const [videos, setVideos] = useState<VideoRef[]>([])
+  const [videos, setVideos] = useState<VideoRef[]>(resume?.videos ?? [])
   const addVideo = useCallback((ref: VideoRef) => setVideos((v) => [...v, ref]), [])
   const [saveFailed, setSaveFailed] = useState(false)
 
   const record = useCallback(
-    (endedAt: number | null, rallies: Rally[]): SessionRecord => ({
+    (endedAt: number | null, rallies: Rally[], open?: number): SessionRecord => ({
       id,
       sportId: config.sportId,
       mode: config.mode,
@@ -281,16 +292,24 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
           ? { rules, firstServer: config.firstServer, names: config.names }
           : null,
       ...(videos.length ? { videos } : {}),
+      ...(endedAt === null
+        ? { live: { input: config.input, ...(open === undefined ? {} : { open }) } }
+        : {}),
     }),
     [id, config, startedAt, stableSensors, rules, videos],
   )
 
-  const savePlay = useCallback(async (session: SessionRecord) => {
-    const saved = await savePlayed(session, seen.current)
-    stored.current = saved
-    for (const rally of saved?.rallies ?? []) seen.current.add(rally.startedAt)
-    return saved
-  }, [])
+  const savePlay = useCallback(
+    async (session: SessionRecord) => {
+      const saved = await savePlayed(session, seen)
+      stored.current = saved
+      for (const { startedAt: start } of saved?.rallies ?? []) {
+        if (start !== saved?.live?.open) seen.add(start)
+      }
+      return saved
+    },
+    [seen],
+  )
 
   // Read again as soon as another tab changes it: the write made when the page is hidden goes
   // by this, and has no time to read.
@@ -307,17 +326,6 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
     [id],
   )
 
-  // Persist as rallies complete, so a crash or a closed tab loses at most one rally.
-  useEffect(() => {
-    if (finishing.current) return
-    if (state.rallies.length === 0 && !savedOnce.current) return
-    savedOnce.current = true
-    savePlay(record(null, state.rallies)).then(
-      () => setSaveFailed(false),
-      () => setSaveFailed(true),
-    )
-  }, [state.rallies, record, savePlay])
-
   /** Every rally, the one in progress closed as it stands. */
   const ralliesNow = useCallback(
     () =>
@@ -325,6 +333,47 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
         ? liveStep(state, { type: 'end', t: now(), reason: 'manual' }, rallyConfig).rallies
         : state.rallies,
     [state, rallyConfig],
+  )
+
+  const inRally = state.rally.phase === 'rally'
+  const openSince = inRally ? state.rally.hits[0]?.t : undefined
+  const savingSoon = useRef(0)
+  /** Whether the rally in progress is in the store too. */
+  const openSaved = useRef(resume?.live?.open !== undefined)
+  const persist = useLatest(() => {
+    window.clearTimeout(savingSoon.current)
+    savingSoon.current = 0
+    if (finishing.current) return
+    openSaved.current = inRally
+    const rallies = ralliesNow()
+    if (rallies.length === 0) {
+      if (savedOnce.current) void deleteSession(id).catch(() => {})
+      return
+    }
+    savedOnce.current = true
+    savePlay(record(null, rallies, openSince)).then(
+      () => setSaveFailed(false),
+      () => setSaveFailed(true),
+    )
+  })
+
+  // Saved as rallies complete, and the one in progress every other second: a crash or a closed
+  // tab loses next to nothing, and the next opening offers to go on from there.
+  useEffect(() => {
+    if (state.rallies.length > 0 || savedOnce.current) persist.current()
+  }, [state.rallies, record, persist])
+  useEffect(() => {
+    // Not in a rally: one thrown away or undone may still have to leave the store.
+    if (!savingSoon.current && (inRally || openSaved.current)) {
+      savingSoon.current = window.setTimeout(() => persist.current(), OPEN_SAVE_MS)
+    }
+  }, [state.rally, inRally, persist])
+  useEffect(
+    () => () => {
+      window.clearTimeout(savingSoon.current)
+      savingSoon.current = 0
+    },
+    [],
   )
 
   // A page in the background can be closed without another word: the rally in
@@ -339,11 +388,11 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
       return
     }
     savedOnce.current = true
-    let session = record(null, rallies)
+    let session = record(null, rallies, hidden ? openSince : undefined)
     let saving: Promise<unknown>
     if (hidden) {
       // Being closed, the page has no time to read first: it goes by what it last read.
-      session = withChangesElsewhere(session, stored.current, seen.current)
+      session = withChangesElsewhere(session, stored.current, seen)
       if (session.rallies.length === 0) return
       saving = saveSession(session)
     } else {
@@ -358,7 +407,6 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
     return () => document.removeEventListener('visibilitychange', save)
   }, [checkpoint])
 
-  const inRally = state.rally.phase === 'rally'
   // The last verdict goes once the next rally opens, not on its first sound:
   // a lone sound may never become a rally. Gone before that rally ends, it
   // cannot be called again in its place.
@@ -429,9 +477,9 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
       }
       // Nothing of it was ever saved: there is nothing to delete.
     }
-    const thrown = withChangesElsewhere(played, there, seen.current)
+    const thrown = withChangesElsewhere(played, there, seen)
     return thrown.rallies.length ? thrown : null
-  }, [id, ralliesNow, record])
+  }, [id, ralliesNow, record, seen])
 
   return {
     preset,

@@ -52,13 +52,15 @@ export interface ThrownAway {
 
 interface Props {
   config: LiveConfig
+  /** A session cut short, to go on with instead of starting one. */
+  resume?: SessionRecord | undefined
   /** The player chose not to keep it: whoever shows Undo now looks after it. */
   onThrownAway?: (thrown: ThrownAway) => void
   /** Left without End, and the storage refused the session: whoever is still there can say so. */
   onNotSaved?: (failure: SessionNotSaved) => void
 }
 
-export function Live({ config: initial, onThrownAway, onNotSaved }: Props) {
+export function Live({ config: initial, resume, onThrownAway, onNotSaved }: Props) {
   // The counting mode can change mid-session; everything else is fixed at Start.
   const [input, setInput] = useState<InputMode>(initial.input)
   const config = useMemo(() => ({ ...initial, input }), [initial, input])
@@ -129,7 +131,7 @@ export function Live({ config: initial, onThrownAway, onNotSaved }: Props) {
   useEffect(() => {
     setLevels(panelOpen)
   }, [panelOpen, setLevels])
-  const session = useLiveSession(config, sensors.active)
+  const session = useLiveSession(config, sensors.active, resume)
   useLayoutEffect(() => {
     sensing.current = session.sense
   })
@@ -230,14 +232,22 @@ export function Live({ config: initial, onThrownAway, onNotSaved }: Props) {
   // Every way out of this screen closes the session and keeps its videos:
   // End, but also a back gesture or another tab in the app.
   const ended = useRef(false)
+  /** Every recording of the session, those made before it was cut short included. */
+  const films = async () => [...(resume?.videos ?? []), ...(await stopCamera())]
   const close = async () => {
     const hasPlay = session.rallies.length > 0 || session.inRally
     // StrictMode's rehearsal unmount (nothing played, no camera) must not
     // count as leaving.
     if (!hasPlay && !cameraOn) return null
     ended.current = true
-    const videos = await stopCamera()
-    const used = [...sensors.active, ...(usedVision ? (['vision'] as const) : [])]
+    const videos = await films()
+    const used = [
+      ...new Set([
+        ...(resume?.sensors ?? []),
+        ...sensors.active,
+        ...(usedVision ? (['vision'] as const) : []),
+      ]),
+    ]
     // The recordings as they ended, even none: the session drops what it had noted.
     const id = hasPlay ? await session.finish({ sensors: used, videos }) : null
     if (!id) await dropVideos(videos)
@@ -249,12 +259,19 @@ export function Live({ config: initial, onThrownAway, onNotSaved }: Props) {
       if (error instanceof SessionNotSaved) onNotSaved?.(error)
     })
   })
-  useEffect(
-    () => () => {
-      if (!ended.current) leave.current()
-    },
-    [leave],
-  )
+  const leaving = useRef(false)
+  const leaveSoon = useLatest(() => {
+    leaving.current = true
+    // A moment later: StrictMode's rehearsal unmount comes straight back, and must not end a
+    // session just taken up again.
+    queueMicrotask(() => {
+      if (leaving.current && !ended.current) leave.current()
+    })
+  })
+  useEffect(() => {
+    leaving.current = false
+  }, [])
+  useEffect(() => () => leaveSoon.current(), [leaveSoon])
 
   const end = async () => {
     ended.current = true
@@ -275,7 +292,7 @@ export function Live({ config: initial, onThrownAway, onNotSaved }: Props) {
   /** Ends without keeping anything: no session in History, no video once Undo is gone. */
   const discard = async () => {
     ended.current = true
-    const videos = await stopCamera()
+    const videos = await films()
     let thrown: SessionRecord | null
     try {
       thrown = await session.discard()

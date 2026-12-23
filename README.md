@@ -19,6 +19,7 @@ Local-first rally & score counter for volleyball, beach rackets, table tennis an
 - **Recording** films the session with the score burned in, as an MP4 with exact timing (WebCodecs, MediaRecorder where it is missing). Recordings are saved on the device as they are made, so closing the tab while filming loses a few seconds at most; they are chaptered and captioned by rally, with a jump to the best rally. You can share or save them, or cut any rally into its own clip.
 - **Corrections**: in a session's detail, fix any rally's count or delete it; records, averages and replay chapters follow. A session can also be ended without saving it, with an Undo on the setup screen.
 - **Per-sport settings**: goal, automatic rally end, rallies per session (the session ends on its own after that many) and match rules, with one Reset to the sport's defaults.
+- **Nothing is lost** when the tab is closed or reloaded during a session: the next time tok opens, it offers to keep playing where you were, to end the session as it stands or to delete it.
 - **History** shows your record, daily best and average on one fixed scale, and every rally of every session.
 - **Coach** (optional) calls the count or the score out loud, using on-device voices only. Earbuds or a Bluetooth remote can act as a clicker (experimental).
 - **Backup**: export every session and setting to a file, import it on another phone. An import says what it replaced and can be undone until tok is closed.

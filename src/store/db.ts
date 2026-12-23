@@ -27,6 +27,15 @@ export interface SessionRecord {
   match: MatchRecord | null
   /** Recordings, one per stretch the camera was on. */
   videos?: VideoRef[]
+  /** Only while it is played: found at the next opening, it can be taken up again. */
+  live?: LiveMark
+}
+
+/** What a session being played needs, beyond its rallies, to go on after a reload. */
+export interface LiveMark {
+  input: 'auto' | 'manual'
+  /** Start of the rally still being played, if there is one: the last of the session. */
+  open?: number
 }
 
 export interface VideoRef {
@@ -58,6 +67,8 @@ export interface SessionSummary {
   rallyStarts: number[]
   /** Its recordings' files: what the launch-time cleanup must keep. */
   videoFiles: string[]
+  /** Never ended: being played, or cut short. */
+  live?: boolean
 }
 
 /** A summary as the stats read sessions: each rally is its count. */
@@ -94,6 +105,7 @@ export function summaryOf(session: SessionRecord): SessionSummary {
     rallyCounts: session.rallies.map((r) => rallyCount(r, soundsPerHit)),
     rallyStarts: session.rallies.map((r) => r.startedAt),
     videoFiles: (session.videos ?? []).map((v) => v.file),
+    ...(session.live ? { live: true } : {}),
   }
 }
 
@@ -270,6 +282,40 @@ export async function deleteSession(id: string): Promise<void> {
     tx.done,
   ])
   tellOtherTabs()
+}
+
+/** Sessions never ended, newest first: another tab may be playing one. What cannot be read is left out. */
+export async function listUnfinished(): Promise<SessionRecord[]> {
+  const marked = (await listSummaries()).filter((s) => s.live)
+  const sessions = await Promise.all(marked.map((s) => getSession(s.id)))
+  return sessions.filter(
+    (s): s is SessionRecord => isSession(s) && isObject(s.live) && s.rallies.length > 0,
+  )
+}
+
+/**
+ * Takes an unfinished session out of the store and puts what `change` makes of it in its place
+ * (nothing: it is deleted), in one transaction. Two tabs can offer the same session: only the
+ * first one gets it, the other gets undefined and changes nothing.
+ */
+export async function takeUnfinished(
+  id: string,
+  change: (session: SessionRecord) => SessionRecord | undefined,
+): Promise<SessionRecord | undefined> {
+  const tx = (await db()).transaction(['sessions', 'summaries'], 'readwrite')
+  const sessions = tx.objectStore('sessions')
+  const summaries = tx.objectStore('summaries')
+  const stored = await sessions.get(id)
+  if (!stored?.live) return undefined
+  const next = change(stored)
+  await Promise.all([
+    sessions.delete(id),
+    summaries.delete(id),
+    ...(next ? [sessions.put(next), summaries.put(summaryOf(next))] : []),
+    tx.done,
+  ])
+  tellOtherTabs()
+  return next ?? stored
 }
 
 /** The fallback too when the browser gives tok no storage: it can still be played with. */
@@ -611,7 +657,8 @@ export async function importAll(value: unknown): Promise<ImportResult> {
   ])
   let replaced = 0
   const written = valid.map((session, i): SessionRecord => {
-    const { videos: _theirs, ...rest } = session
+    // Nor is a session that was being played there one to take up again here.
+    const { videos: _theirs, live: _live, ...rest } = session
     const local = mine[i]
     if (local && !same(local.rallies, rest.rallies)) replaced += 1
     return local?.videos ? { ...rest, videos: local.videos } : rest

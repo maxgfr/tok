@@ -509,3 +509,18 @@ test('a correction made in another window outlives this one being hidden mid-ral
     Reflect.deleteProperty(document, 'visibilityState')
   }
 })
+
+test('a rally in progress is saved as it is played, and leaves with it when thrown away', async () => {
+  const config = { ...DEFAULT_CONFIG, input: 'manual' as const }
+  await setSetting('autoEnd:table-tennis', 0)
+  const { result } = renderHook(() => useLiveSession(config, ['manual']))
+  const kept = async () =>
+    (await getSession(result.current.id))?.rallies.map((r) => r.hits.length) ?? null
+  // Nothing hides the page: a crash gives no notice.
+  act(() => {
+    for (let i = 0; i < 4; i += 1) result.current.tap()
+  })
+  await waitFor(async () => expect(await kept()).toEqual([4]), { timeout: 4000 })
+  act(() => result.current.restartRally())
+  await waitFor(async () => expect(await kept()).toBeNull(), { timeout: 4000 })
+})
