@@ -1,11 +1,18 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, expect, test } from 'vitest'
-import { clearAll, getSetting } from '../../store/db.ts'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { clearAll, exportAll, getSetting, setSetting } from '../../store/db.ts'
+import { download } from '../download.ts'
 import { Settings } from './Settings.tsx'
+
+vi.mock('../download.ts', () => ({ download: vi.fn() }))
 
 beforeEach(async () => {
   await clearAll()
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 test('a goal is saved for the chosen sport', async () => {
@@ -124,4 +131,35 @@ test('tennis rules are games and sets', async () => {
   await user.selectOptions(await screen.findByLabelText('Sport'), 'tennis')
   expect(((await screen.findByLabelText('Games per set')) as HTMLSelectElement).value).toBe('6')
   expect(screen.queryByLabelText('Points to win a set')).toBeNull()
+})
+
+test('an import made by mistake can be undone, even after leaving Settings', async () => {
+  await setSetting('goal:tennis', 80)
+  const backup = { ...(await exportAll()), settings: { 'goal:tennis': 5 } }
+  const user = userEvent.setup()
+  const { container, unmount } = render(<Settings />)
+  await user.upload(
+    container.querySelector<HTMLInputElement>('input[type=file]')!,
+    new File([JSON.stringify(backup)], 'tok-backup.json', { type: 'application/json' }),
+  )
+  await screen.findByText('Restored 0 sessions.')
+  expect(await getSetting('goal:tennis', 0)).toBe(5)
+  unmount()
+
+  render(<Settings />)
+  await user.click(screen.getByRole('button', { name: 'Undo the import' }))
+  await screen.findByText(/import undone/i)
+  expect(await getSetting('goal:tennis', 0)).toBe(80)
+  expect(screen.queryByRole('button', { name: 'Undo the import' })).toBeNull()
+})
+
+test("the export is named after the player's own day, not London's", async () => {
+  // 20:30 in Los Angeles is already tomorrow in UTC.
+  vi.spyOn(Date.prototype, 'toISOString').mockReturnValue('2026-11-13T04:30:00.000Z')
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 12, 20, 30) })
+  const user = userEvent.setup()
+  render(<Settings />)
+  await user.click(screen.getByRole('button', { name: 'Export' }))
+  await screen.findByText(/to a file/i)
+  expect(vi.mocked(download).mock.lastCall?.[1]).toBe('tok-backup-2026-11-12.json')
 })

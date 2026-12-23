@@ -4,6 +4,12 @@ export const fmtDate = (t: number): string =>
 export const fmtTime = (t: number): string =>
   new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 
+/** 2026-10-12, the player's own day (toISOString gives London's), for file names. */
+export const localDay = (d: Date): string => {
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
 export function fmtDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
   if (s < 60) return `${s}s`

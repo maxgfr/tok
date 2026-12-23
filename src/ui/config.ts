@@ -24,6 +24,9 @@ export const DEFAULT_CONFIG: LiveConfig = {
 /** Keeps a stored config valid after presets change. */
 export function normalizeConfig(config: Partial<LiveConfig>): LiveConfig {
   const merged = { ...DEFAULT_CONFIG, ...config }
+  // An imported file can hold anything; the setup screen must open whatever is stored.
+  const { A, B } = merged.names ?? {}
+  if (typeof A !== 'string' || typeof B !== 'string') merged.names = DEFAULT_CONFIG.names
   let preset
   try {
     preset = sport(merged.sportId)

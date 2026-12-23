@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, Upload } from 'lucide-react'
 import {
+  canUndoImport,
   clearAll,
   exportAll,
   importAll,
   requestPersistence,
   storageEstimate,
+  undoImport,
 } from '../../store/db.ts'
 import { clearVideos } from '../../record/videoStore.ts'
 import { canSpeak } from '../../device/speech.ts'
@@ -13,7 +15,7 @@ import { MicPicker } from '../components/MicPicker.tsx'
 import { SportSettings } from '../components/SportSettings.tsx'
 import { Toggle } from '../components/Toggle.tsx'
 import { loadCoach, saveCoach, type CoachSettings } from '../coach.ts'
-import { fmtBytes, plural } from '../format.ts'
+import { fmtBytes, localDay, plural } from '../format.ts'
 import { download } from '../download.ts'
 import { loadMicDevice, saveMicDevice } from '../micDevice.ts'
 
@@ -21,12 +23,15 @@ export function Settings() {
   const [estimate, setEstimate] = useState<{ usage: number; quota: number } | null>(null)
   const [persisted, setPersisted] = useState<boolean | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const [confirmWipe, setConfirmWipe] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [undoable, setUndoable] = useState(canUndoImport)
+  // null until asked once: after "Keep everything", the focus goes back to the button.
+  const [confirmWipe, setConfirmWipe] = useState<boolean | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const [coach, setCoach] = useState<CoachSettings | null>(null)
   const [voiceAvailable, setVoiceAvailable] = useState(canSpeak)
   const [mic, setMic] = useState('')
-  // Bumped by "Delete everything": every setting on screen is read again.
+  // Bumped by "Delete everything", Import and its Undo: every setting on screen is read again.
   const [wiped, setWiped] = useState(0)
   useEffect(() => {
     void loadMicDevice().then(setMic)
@@ -56,36 +61,90 @@ export function Settings() {
   }
   useEffect(refresh, [])
 
+  const say = (text: string) => {
+    setFailed(null)
+    setMessage(text)
+  }
+  const sayFailed = (text: string) => {
+    setMessage(null)
+    setFailed(text)
+  }
+
   const doExport = async () => {
-    const data = await exportAll()
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-    download(blob, `tok-backup-${data.exportedAt.slice(0, 10)}.json`)
-    setMessage(
-      `Saved ${data.sessions.length} ${plural(data.sessions.length, 'session', 'sessions')} to a file.`,
-    )
+    try {
+      const data = await exportAll()
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      download(blob, `tok-backup-${localDay(new Date())}.json`)
+      say(
+        `Saved ${data.sessions.length} ${plural(data.sessions.length, 'session', 'sessions')} to a file.`,
+      )
+    } catch {
+      sayFailed('tok could not read its storage, so nothing was saved to a file.')
+    }
   }
 
   const doImport = async (file: File) => {
     try {
-      const { sessions, skipped } = await importAll(JSON.parse(await file.text()))
-      setMessage(
-        `Restored ${sessions} ${plural(sessions, 'session', 'sessions')}.${skipped ? ` Skipped ${skipped} this version cannot read.` : ''}`,
+      const { sessions, skipped, replaced, settingsSkipped } = await importAll(
+        JSON.parse(await file.text()),
       )
+      say(
+        [
+          `Restored ${sessions} ${plural(sessions, 'session', 'sessions')}.`,
+          replaced &&
+            `${replaced} of them ${plural(replaced, 'was', 'were')} different here and got replaced.`,
+          skipped && `Skipped ${skipped} this version cannot read.`,
+          settingsSkipped &&
+            `Left out ${settingsSkipped} ${plural(settingsSkipped, 'setting', 'settings')} it cannot use.`,
+        ]
+          .filter(Boolean)
+          .join(' '),
+      )
+      setUndoable(true)
+      setWiped((n) => n + 1)
       refresh()
     } catch (error) {
-      setMessage(
-        error instanceof SyntaxError ? 'That file is not valid JSON.' : (error as Error).message,
+      sayFailed(
+        error instanceof SyntaxError
+          ? 'That file is not valid JSON.'
+          : error instanceof DOMException
+            ? 'Could not save to this phone, so nothing was imported. Storage may be full.'
+            : (error as Error).message,
       )
     }
   }
 
+  const takeBackImport = async () => {
+    let changedSince: number
+    try {
+      changedSince = await undoImport()
+    } catch {
+      sayFailed('Could not save to this phone. Storage may be full.')
+      return
+    }
+    setUndoable(false)
+    setWiped((n) => n + 1)
+    say(
+      changedSince
+        ? `Import undone, except for ${changedSince} ${plural(changedSince, 'session or setting', 'sessions or settings')} you changed since.`
+        : 'Import undone. Everything is as it was before.',
+    )
+    refresh()
+  }
+
   const wipe = async () => {
-    // Videos first: the sessions say which recordings are this app's.
-    await clearVideos()
-    await clearAll()
+    try {
+      // Videos first: the sessions say which recordings are this app's.
+      await clearVideos()
+      await clearAll()
+    } catch {
+      sayFailed('Could not delete everything. Reload, then try again.')
+      return
+    }
+    setUndoable(false)
     setWiped((n) => n + 1)
     setConfirmWipe(false)
-    setMessage('Everything is wiped. Fresh board.')
+    say('Everything is wiped. Fresh board.')
     refresh()
   }
 
@@ -181,6 +240,20 @@ export function Settings() {
           />
         </div>
         {message && <output className="text-best">{message}</output>}
+        {failed && (
+          <p role="alert" className="text-side-b">
+            {failed}
+          </p>
+        )}
+        {undoable && (
+          <button
+            type="button"
+            onClick={() => void takeBackImport()}
+            className="min-h-12 self-start rounded-xl bg-slate-2 px-4 font-semibold"
+          >
+            Undo the import
+          </button>
+        )}
       </section>
 
       <section aria-labelledby="storage-h" className="flex flex-col gap-3">
@@ -227,6 +300,7 @@ export function Settings() {
           <div className="flex gap-2">
             <button
               type="button"
+              autoFocus
               onClick={() => setConfirmWipe(false)}
               className="min-h-12 rounded-xl px-4 font-semibold text-chalk-dim"
             >
@@ -243,6 +317,7 @@ export function Settings() {
         ) : (
           <button
             type="button"
+            autoFocus={confirmWipe === false}
             onClick={() => setConfirmWipe(true)}
             className="min-h-12 self-start rounded-xl bg-slate-2 px-4 font-semibold hover:text-side-b"
           >

@@ -10,8 +10,11 @@ import {
   importAll,
   listSessions,
   listSummaries,
+  savePlayed,
   saveSession,
   setSetting,
+  undoImport,
+  updateSession,
   type SessionRecord,
 } from './db.ts'
 
@@ -128,6 +131,17 @@ describe('summaries', () => {
   })
 })
 
+describe('a session being played', () => {
+  test('is saved without losing a count corrected in another tab', async () => {
+    await savePlayed(session('p', 1000))
+    await updateSession('p', (s) => ({ ...s, rallies: [{ ...s.rallies[0]!, count: 7 }] }))
+    const next = session('p', 1000)
+    next.rallies.push({ ...next.rallies[0]!, startedAt: 9000, endedAt: 9500 })
+    await savePlayed(next)
+    expect((await getSession('p'))?.rallies.map((r) => r.count)).toEqual([7, undefined])
+  })
+})
+
 describe('settings', () => {
   test('returns the fallback until a value is set', async () => {
     expect(await getSetting('voice', false)).toBe(false)
@@ -214,4 +228,111 @@ describe('import safety', () => {
     await importAll(file([{ ...session('b', 1000), videos }]))
     expect((await getSession('b'))?.videos).toBeUndefined()
   })
+})
+
+describe('import can be trusted with what is already here', () => {
+  const file = (sessions: unknown[], settings: unknown = {}) => ({
+    app: 'tok',
+    version: 1,
+    exportedAt: '',
+    sessions,
+    settings,
+  })
+  const corrected = (): SessionRecord => {
+    const s = session('a', 1000)
+    s.rallies[0] = { ...s.rallies[0]!, count: 55 }
+    return s
+  }
+
+  test('an older backup says what it replaced, and can be undone', async () => {
+    await saveSession(corrected())
+    await setSetting('goal:tennis', 80)
+    const result = await importAll(
+      file([session('a', 1000), session('b', 2000)], { 'goal:tennis': 5, 'goal:padel': 9 }),
+    )
+    expect(result).toEqual({ sessions: 2, skipped: 0, replaced: 1 })
+
+    await undoImport()
+    expect(await listSessions()).toEqual([corrected()])
+    expect((await listSummaries()).map((s) => s.rallyCounts)).toEqual([[55]])
+    expect(await getSetting('goal:tennis', 0)).toBe(80)
+    expect(await getSetting('goal:padel', 0)).toBe(0)
+  })
+
+  test('Undo leaves what was changed after the import, and says how much', async () => {
+    await setSetting('goal:tennis', 80)
+    await setSetting('goal:padel', 20)
+    await importAll(
+      file([session('a', 1000), session('b', 2000)], { 'goal:tennis': 5, 'goal:padel': 9 }),
+    )
+    await updateSession('a', (s) => ({ ...s, rallies: [{ ...s.rallies[0]!, count: 55 }] }))
+    await setSetting('goal:tennis', 30)
+
+    expect(await undoImport()).toBe(2)
+    expect(await listSessions()).toEqual([corrected()])
+    expect(await getSetting('goal:tennis', 0)).toBe(30)
+    expect(await getSetting('goal:padel', 0)).toBe(20)
+  })
+
+  test('two sessions under one id are both kept, however often the file is imported', async () => {
+    const twice = file([session('a', 1000), session('a', 3000), session('a', 1000)])
+    expect(await importAll(twice)).toEqual({ sessions: 2, skipped: 0 })
+    await importAll(twice)
+    expect((await listSessions()).map((s) => [s.id, s.startedAt])).toEqual([
+      ['a-2', 3000],
+      ['a', 1000],
+    ])
+  })
+
+  test('a file without settings is refused before anything is written', async () => {
+    await expect(importAll(file([session('a', 1000)], null))).rejects.toThrow(/not a tok backup/i)
+    expect(await listSessions()).toEqual([])
+  })
+
+  test('a backup of a newer version is refused, with the reason', async () => {
+    await expect(importAll({ ...file([]), version: 2 })).rejects.toThrow(/newer version/i)
+  })
+
+  test('settings that would break a screen are left out, the others kept', async () => {
+    const result = await importAll(
+      file([], {
+        lastConfig: { sportId: 'tennis', mode: 'match', names: null },
+        'rules:tennis': { gamesPerSet: 'six' },
+        'goal:tennis': 'many',
+        'autoEnd:tennis': null,
+        'toneprint:tennis': { means: 3 },
+        'goal:padel': 40,
+      }),
+    )
+    expect(result.settingsSkipped).toBe(5)
+    expect((await exportAll()).settings).toEqual({ 'goal:padel': 40 })
+  })
+
+  test('a match whose rules or names are broken is skipped', async () => {
+    const match = {
+      rules: { kind: 'tennis', setsToWin: 2, gamesPerSet: 6, tiebreakPoints: 7 },
+      firstServer: 'A',
+      names: { A: 'Me', B: 'You' },
+    }
+    const played = (id: string, m: unknown) => ({ ...session(id, 1000), mode: 'match', match: m })
+    const result = await importAll(
+      file([
+        played('ok', match),
+        played('no-rules', { ...match, rules: null }),
+        played('no-names', { ...match, names: null }),
+        played('zero-games', { ...match, rules: { ...match.rules, gamesPerSet: 0 } }),
+        { ...session('no-date', 1), startedAt: 1e300 },
+      ]),
+    )
+    expect(result).toEqual({ sessions: 1, skipped: 4 })
+  })
+})
+
+test('two changes made at once to a session both land', async () => {
+  await saveSession(session('a', 1000))
+  await Promise.all([
+    updateSession('a', (s) => ({ ...s, endedAt: 7 })),
+    updateSession('a', (s) => ({ ...s, sensors: ['audio'] })),
+  ])
+  expect(await getSession('a')).toMatchObject({ endedAt: 7, sensors: ['audio'] })
 })

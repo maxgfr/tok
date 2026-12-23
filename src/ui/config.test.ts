@@ -12,3 +12,11 @@ test('a mode the sport does not offer is replaced by its first mode', () => {
 test('a new player counts by hand: Auto is experimental', () => {
   expect(DEFAULT_CONFIG.input).toBe('manual')
 })
+
+test('names an import left broken do not stop the setup screen from opening', () => {
+  for (const names of [null, {}, { A: 1, B: 'You' }]) {
+    expect(normalizeConfig({ mode: 'match', names: names as never }).names).toEqual(
+      DEFAULT_CONFIG.names,
+    )
+  }
+})

@@ -30,7 +30,7 @@ export interface SessionRecord {
 }
 
 export interface VideoRef {
-  /** File name in OPFS `recordings/`, or key in the `videos` store. */
+  /** Key in the `videoChunks` store (`videos` before chunks); older recordings: a file in OPFS. */
   file: string
   store: 'opfs' | 'idb'
   mimeType: string
@@ -71,7 +71,7 @@ export const asSessionLike = (s: SessionSummary): SessionLike => ({
   })),
 })
 
-/** A piece of a recording streamed into IndexedDB (no writable OPFS: iOS). */
+/** A piece of a recording, saved as soon as it is made. */
 export interface VideoChunkRecord {
   file: string
   seq: number
@@ -129,6 +129,11 @@ function db(): Promise<IDBPDatabase<TokDB>> {
         }
       }
     },
+    // A newer tok in another tab wants to change the store: an old tab left open must not hold it up.
+    blocking(_current, _wanted, event) {
+      ;(event.target as IDBDatabase).close()
+      dbPromise = null
+    },
     // The browser closed the connection (storage cleared, a crash): open a new one next time.
     terminated() {
       dbPromise = null
@@ -147,8 +152,48 @@ export async function saveSession(session: SessionRecord): Promise<void> {
   await Promise.all([
     tx.objectStore('sessions').put(session),
     tx.objectStore('summaries').put(summaryOf(session)),
+    // Now, not once the two writes have answered: the page may be closing.
+    tx.commit(),
     tx.done,
   ])
+}
+
+/** The session, with the counts corrected in `stored`: what is played never sets a count itself. */
+export function withCorrections(session: SessionRecord, stored?: SessionRecord): SessionRecord {
+  const counts = new Map(stored?.rallies.map((r) => [r.startedAt, r.count]))
+  if (![...counts.values()].some((count) => count !== undefined)) return session
+  const rallies = session.rallies.map((r) => {
+    const count = counts.get(r.startedAt)
+    return count === undefined ? r : { ...r, count }
+  })
+  return { ...session, rallies }
+}
+
+/** Saves a session being played over what is stored: counts corrected in another tab stay. */
+export async function savePlayed(session: SessionRecord): Promise<SessionRecord> {
+  return (await updateSession(session.id, (stored) => withCorrections(session, stored), session))!
+}
+
+/**
+ * Changes a session as it is stored now, in one transaction: another tab may
+ * have corrected it since this one read it. When it is not stored, `fallback`
+ * is saved, or nothing.
+ */
+export async function updateSession(
+  id: string,
+  change: (session: SessionRecord) => SessionRecord,
+  fallback?: SessionRecord,
+): Promise<SessionRecord | undefined> {
+  const tx = (await db()).transaction(['sessions', 'summaries'], 'readwrite')
+  const stored = await tx.objectStore('sessions').get(id)
+  const next = stored ? change(stored) : fallback
+  if (!next) return undefined
+  await Promise.all([
+    tx.objectStore('sessions').put(next),
+    tx.objectStore('summaries').put(summaryOf(next)),
+    tx.done,
+  ])
+  return next
 }
 
 /** Every session's summary, newest first: what History and the verdicts read. */
@@ -176,8 +221,14 @@ export async function deleteSession(id: string): Promise<void> {
   ])
 }
 
+/** The fallback too when the browser gives tok no storage: it can still be played with. */
 export async function getSetting<T>(key: string, fallback: T): Promise<T> {
-  const value = await (await db()).get('settings', key)
+  let value: unknown
+  try {
+    value = await (await db()).get('settings', key)
+  } catch {
+    return fallback
+  }
   return value === undefined ? fallback : (value as T)
 }
 
@@ -217,14 +268,11 @@ export async function deleteSetting(key: string): Promise<void> {
 }
 
 export async function clearAll(): Promise<void> {
-  const d = await db()
-  await Promise.all([
-    d.clear('sessions'),
-    d.clear('summaries'),
-    d.clear('settings'),
-    d.clear('videos'),
-    d.clear('videoChunks'),
-  ])
+  const stores = ['sessions', 'summaries', 'settings', 'videos', 'videoChunks'] as const
+  // One transaction: all of it goes, or nothing does.
+  const tx = (await db()).transaction(stores, 'readwrite')
+  await Promise.all([...stores.map((name) => tx.objectStore(name).clear()), tx.done])
+  beforeImport = null
 }
 
 export async function putVideoBlob(key: string, blob: Blob): Promise<void> {
@@ -282,10 +330,13 @@ export async function exportAll(): Promise<BackupFile> {
   }
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
 function isBackup(value: unknown): value is BackupFile {
-  if (typeof value !== 'object' || value === null) return false
+  if (!isObject(value)) return false
   const v = value as Partial<BackupFile>
-  return v.app === 'tok' && Array.isArray(v.sessions) && typeof v.settings === 'object'
+  return v.app === 'tok' && Array.isArray(v.sessions) && isObject(v.settings)
 }
 
 const SPORT_IDS = new Set<string>(SPORTS.map((s) => s.id))
@@ -293,6 +344,69 @@ const SPORT_IDS = new Set<string>(SPORTS.map((s) => s.id))
 const SOURCES = new Set<unknown>(['audio', 'motion', 'vision', 'manual'])
 const END_REASONS = new Set<unknown>(['timeout', 'ground', 'manual'])
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isCount = (v: unknown): boolean => isNumber(v) && v >= 0
+const isPositive = (v: unknown): boolean => isNumber(v) && v > 0
+const isBoolean = (v: unknown): boolean => typeof v === 'boolean'
+/** A date the calendar has: beyond it, every date shown is "Invalid Date". */
+const isTime = (v: unknown): boolean => isNumber(v) && Math.abs(v) <= 8.64e15
+const isNames = (v: unknown): boolean =>
+  isObject(v) && typeof v.A === 'string' && typeof v.B === 'string'
+const isSide = (v: unknown): boolean => v === 'A' || v === 'B'
+
+/** Rules the score can be replayed by; `partial` for the changes kept in the settings. */
+function isRules(value: unknown, partial = false): boolean {
+  if (!isObject(value)) return false
+  const ok = (key: string, required = false) =>
+    value[key] === undefined ? partial || !required : isPositive(value[key])
+  if (!ok('setsToWin', true)) return false
+  if (partial) return ['pointsToWin', 'winBy', 'gamesPerSet'].every((key) => ok(key))
+  if (value.kind === 'tennis') return ok('gamesPerSet', true) && ok('tiebreakPoints', true)
+  const { serve } = value
+  return (
+    value.kind === 'rally' &&
+    ok('pointsToWin', true) &&
+    ok('winBy', true) &&
+    ok('decidingSetPoints') &&
+    ok('cap') &&
+    (serve === 'winner' ||
+      (isObject(serve) && isPositive(serve.every) && isPositive(serve.deuceEvery)))
+  )
+}
+
+const isMatch = (v: unknown): boolean =>
+  isObject(v) && isRules(v.rules) && isSide(v.firstServer) && isNames(v.names)
+
+const isLists = (v: unknown): boolean =>
+  Array.isArray(v) && v.every((list) => Array.isArray(list) && list.every(isNumber))
+
+/** What each setting must look like; the key's part after ":" is the sport. */
+const SETTINGS: Record<string, (value: unknown) => boolean> = {
+  goal: isCount,
+  autoEnd: isCount,
+  rallyLimit: isCount,
+  threshold: isCount,
+  rules: (v) => isRules(v, true),
+  voiceFilter: isBoolean,
+  toneFilter: isBoolean,
+  voice: isBoolean,
+  remote: isBoolean,
+  sounds: isBoolean,
+  micDevice: (v) => typeof v === 'string',
+  lastConfig: (v) => isObject(v) && (v.names === undefined || isNames(v.names)),
+  toneprint: (v) =>
+    v === null ||
+    (isObject(v) &&
+      isLists(v.means) &&
+      isLists(v.spreads) &&
+      isLists([v.counts, v.scores]) &&
+      isCount(v.count)),
+}
+
+/** A setting tok can use: a broken one would stop a screen from opening, every time. */
+const isSetting = ([key, value]: [string, unknown]): boolean => {
+  const check = Object.entries(SETTINGS).find(([name]) => name === key.split(':')[0])?.[1]
+  return !check || check(value)
+}
 
 function isHit(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false
@@ -310,8 +424,8 @@ function isRally(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false
   const r = value as Record<string, unknown>
   return (
-    isNumber(r.startedAt) &&
-    isNumber(r.endedAt) &&
+    isTime(r.startedAt) &&
+    isTime(r.endedAt) &&
     END_REASONS.has(r.endReason) &&
     Array.isArray(r.hits) &&
     r.hits.every(isHit) &&
@@ -330,11 +444,47 @@ function isSession(value: unknown): value is SessionRecord {
     typeof v.sportId === 'string' &&
     SPORT_IDS.has(v.sportId) &&
     (v.mode === 'rally' || v.mode === 'match') &&
-    typeof v.startedAt === 'number' &&
+    isTime(v.startedAt) &&
+    (v.endedAt == null || isTime(v.endedAt)) &&
+    (v.match == null || isMatch(v.match)) &&
     Array.isArray(v.rallies) &&
     v.rallies.every(isRally) &&
     Array.isArray(v.sensors)
   )
+}
+
+/** What the last import wrote, and over what, for Undo. Kept while tok is open, whatever the screen. */
+let beforeImport: {
+  sessions: { before: SessionRecord | undefined; written: SessionRecord }[]
+  settings: { key: string; before: unknown; written: unknown }[]
+} | null = null
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+/** Two different sessions under one id are both kept: the later ones get an id of their own. */
+function withOwnIds(sessions: SessionRecord[]): SessionRecord[] {
+  const given = new Set(sessions.map((s) => s.id))
+  const kept = new Map<string, SessionRecord>()
+  for (const session of sessions) {
+    let { id } = session
+    for (let n = 2; kept.has(id) || (id !== session.id && given.has(id)); n += 1) {
+      if (same(kept.get(id), { ...session, id })) break
+      id = `${session.id}-${n}`
+    }
+    if (!kept.has(id)) kept.set(id, { ...session, id })
+  }
+  return [...kept.values()]
+}
+
+export const canUndoImport = (): boolean => beforeImport !== null
+
+export interface ImportResult {
+  sessions: number
+  skipped: number
+  /** Sessions this device had in another state: Undo brings them back. */
+  replaced?: number
+  /** Settings left out because tok cannot use them. */
+  settingsSkipped?: number
 }
 
 /**
@@ -342,28 +492,82 @@ function isSession(value: unknown): value is SessionRecord {
  * Recordings are not in backups: a local session keeps its own, and video
  * references from another device are dropped.
  */
-export async function importAll(value: unknown): Promise<{ sessions: number; skipped: number }> {
+export async function importAll(value: unknown): Promise<ImportResult> {
   if (!isBackup(value)) throw new Error('This file is not a tok backup.')
-  const valid = value.sessions.filter(isSession)
-  const d = await db()
-  const local = await Promise.all(valid.map((s) => d.get('sessions', s.id)))
-  const tx = d.transaction(['sessions', 'summaries', 'settings'], 'readwrite')
+  if (value.version > 1) {
+    throw new Error('This backup comes from a newer version of tok. Update tok, then import it.')
+  }
+  const readable = value.sessions.filter(isSession)
+  const valid = withOwnIds(readable)
+  const settings = Object.entries(value.settings).filter(isSetting)
+  // Read and written in one transaction: Undo has exactly what was replaced.
+  const tx = (await db()).transaction(['sessions', 'summaries', 'settings'], 'readwrite')
+  const [mine, mySettings] = await Promise.all([
+    Promise.all(valid.map((s) => tx.objectStore('sessions').get(s.id))),
+    Promise.all(settings.map(([key]) => tx.objectStore('settings').get(key))),
+  ])
+  let replaced = 0
+  const written = valid.map((session, i): SessionRecord => {
+    const { videos: _theirs, ...rest } = session
+    const local = mine[i]
+    if (local && !same(local.rallies, rest.rallies)) replaced += 1
+    return local?.videos ? { ...rest, videos: local.videos } : rest
+  })
   await Promise.all([
-    ...valid.flatMap((session, i) => {
-      const { videos: _theirs, ...rest } = session
-      const mine = local[i]?.videos
-      const kept = mine ? { ...rest, videos: mine } : rest
-      return [
-        tx.objectStore('sessions').put(kept),
-        tx.objectStore('summaries').put(summaryOf(kept)),
-      ]
-    }),
-    ...Object.entries(value.settings).map(([key, setting]) =>
-      tx.objectStore('settings').put(setting, key),
+    ...written.flatMap((session) => [
+      tx.objectStore('sessions').put(session),
+      tx.objectStore('summaries').put(summaryOf(session)),
+    ]),
+    ...settings.map(([key, setting]) => tx.objectStore('settings').put(setting, key)),
+    tx.done,
+  ])
+  beforeImport = {
+    sessions: written.map((session, i) => ({ before: mine[i], written: session })),
+    settings: settings.map(([key, setting], i) => ({
+      key,
+      before: mySettings[i],
+      written: setting,
+    })),
+  }
+  const settingsSkipped = Object.keys(value.settings).length - settings.length
+  return {
+    sessions: valid.length,
+    skipped: value.sessions.length - readable.length,
+    ...(replaced ? { replaced } : {}),
+    ...(settingsSkipped ? { settingsSkipped } : {}),
+  }
+}
+
+/**
+ * Puts back what the last import replaced, and takes out what it added. What
+ * was changed since (a corrected rally, another goal) stays: returns how many.
+ */
+export async function undoImport(): Promise<number> {
+  if (!beforeImport) return 0
+  const { sessions, settings } = beforeImport
+  const tx = (await db()).transaction(['sessions', 'summaries', 'settings'], 'readwrite')
+  const store = tx.objectStore('sessions')
+  const summaries = tx.objectStore('summaries')
+  const kept = tx.objectStore('settings')
+  const [nowSessions, nowSettings] = await Promise.all([
+    Promise.all(sessions.map(({ written }) => store.get(written.id))),
+    Promise.all(settings.map(({ key }) => kept.get(key))),
+  ])
+  const mySessions = sessions.filter(({ written }, i) => same(nowSessions[i], written))
+  const mySettings = settings.filter(({ written }, i) => same(nowSettings[i], written))
+  await Promise.all([
+    ...mySessions.flatMap(({ before, written }): Promise<unknown>[] =>
+      before
+        ? [store.put(before), summaries.put(summaryOf(before))]
+        : [store.delete(written.id), summaries.delete(written.id)],
+    ),
+    ...mySettings.map(({ key, before }) =>
+      before === undefined ? kept.delete(key) : kept.put(before, key),
     ),
     tx.done,
   ])
-  return { sessions: valid.length, skipped: value.sessions.length - valid.length }
+  beforeImport = null
+  return sessions.length - mySessions.length + settings.length - mySettings.length
 }
 
 /** Asks the browser not to evict our data under storage pressure. */
