@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from 'vitest'
 import { sport } from '../engine/sports.ts'
-import { clearAll } from '../store/db.ts'
+import { clearAll, setSetting } from '../store/db.ts'
 import { loadAutoEnd, loadGoal, saveAutoEnd, saveGoal } from './coach.ts'
 import {
   loadRallyLimit,
@@ -66,4 +66,14 @@ test('reset brings back every default of that sport, and only that sport', async
   expect(await loadAutoEnd('table-tennis')).toBe(1.5)
   expect(await loadGoal('table-tennis')).toBe(0)
   expect(await loadGoal('badminton')).toBe(30)
+})
+
+test('broken rules already in the settings do not stop a match: the defaults are played', async () => {
+  await setSetting('rules:table-tennis', { serve: null })
+  expect(await loadRules('table-tennis')).toEqual(sport('table-tennis').scoring)
+  await saveRules('table-tennis', { pointsToWin: 21 })
+  expect(await loadRules('table-tennis')).toMatchObject({
+    pointsToWin: 21,
+    serve: { every: 2, deuceEvery: 1 },
+  })
 })

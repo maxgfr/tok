@@ -308,6 +308,21 @@ describe('import can be trusted with what is already here', () => {
     expect((await exportAll()).settings).toEqual({ 'goal:padel': 40 })
   })
 
+  test('rules that would take the place of what the score is counted by are left out', async () => {
+    const result = await importAll(
+      file([], {
+        'rules:table-tennis': { serve: null },
+        'rules:badminton': { kind: 'tennis' },
+        'rules:volleyball': { pointsToWin: 2.5 },
+        'rules:tennis': { setsToWin: 1, gamesPerSet: 4, goldenPoint: true },
+      }),
+    )
+    expect(result.settingsSkipped).toBe(3)
+    expect((await exportAll()).settings).toEqual({
+      'rules:tennis': { setsToWin: 1, gamesPerSet: 4, goldenPoint: true },
+    })
+  })
+
   test('a match whose rules or names are broken is skipped', async () => {
     const match = {
       rules: { kind: 'tennis', setsToWin: 2, gamesPerSet: 6, tiebreakPoints: 7 },

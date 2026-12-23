@@ -353,13 +353,26 @@ const isNames = (v: unknown): boolean =>
   isObject(v) && typeof v.A === 'string' && typeof v.B === 'string'
 const isSide = (v: unknown): boolean => v === 'A' || v === 'B'
 
-/** Rules the score can be replayed by; `partial` for the changes kept in the settings. */
-function isRules(value: unknown, partial = false): boolean {
+const RULE_NUMBERS = new Set(['pointsToWin', 'setsToWin', 'winBy', 'gamesPerSet'])
+
+/**
+ * The changes a player can make to a sport's rules (Settings), and nothing
+ * else: any other field would take the place of a rule the score is counted by.
+ */
+export const isRulesPatch = (value: unknown): boolean =>
+  isObject(value) &&
+  Object.entries(value).every(([key, v]) =>
+    RULE_NUMBERS.has(key)
+      ? Number.isInteger(v) && isPositive(v)
+      : key === 'goldenPoint' && isBoolean(v),
+  )
+
+/** Rules the score can be replayed by. */
+function isRules(value: unknown): boolean {
   if (!isObject(value)) return false
   const ok = (key: string, required = false) =>
-    value[key] === undefined ? partial || !required : isPositive(value[key])
+    value[key] === undefined ? !required : isPositive(value[key])
   if (!ok('setsToWin', true)) return false
-  if (partial) return ['pointsToWin', 'winBy', 'gamesPerSet'].every((key) => ok(key))
   if (value.kind === 'tennis') return ok('gamesPerSet', true) && ok('tiebreakPoints', true)
   const { serve } = value
   return (
@@ -385,7 +398,7 @@ const SETTINGS: Record<string, (value: unknown) => boolean> = {
   autoEnd: isCount,
   rallyLimit: isCount,
   threshold: isCount,
-  rules: (v) => isRules(v, true),
+  rules: isRulesPatch,
   voiceFilter: isBoolean,
   toneFilter: isBoolean,
   voice: isBoolean,

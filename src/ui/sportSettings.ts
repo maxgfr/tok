@@ -5,7 +5,7 @@
 
 import type { RallyScoring, ScoringRules, TennisScoring } from '../engine/scoring/index.ts'
 import { sport, type SportId } from '../engine/sports.ts'
-import { deleteSetting, getSetting, setSetting, updateSetting } from '../store/db.ts'
+import { deleteSetting, getSetting, isRulesPatch, setSetting, updateSetting } from '../store/db.ts'
 
 /** The parts of a sport's rules a player can change. */
 export type RulesPatch =
@@ -20,7 +20,8 @@ export async function loadRules(sportId: SportId): Promise<ScoringRules | null> 
   const defaults = sport(sportId).scoring
   if (!defaults) return null
   const patch = await getSetting<RulesPatch>(rulesKey(sportId), {})
-  const rules = { ...defaults, ...patch } as ScoringRules
+  // Changes an earlier version imported unchecked would stop every match: the defaults then.
+  const rules = { ...defaults, ...(isRulesPatch(patch) ? patch : {}) } as ScoringRules
   // A deciding set is never longer than the others: sets to 11 make it 11, not 15.
   if (rules.kind === 'rally' && rules.decidingSetPoints !== undefined) {
     rules.decidingSetPoints = Math.min(rules.decidingSetPoints, rules.pointsToWin)
@@ -29,7 +30,10 @@ export async function loadRules(sportId: SportId): Promise<ScoringRules | null> 
 }
 
 export const saveRules = (sportId: SportId, patch: RulesPatch): Promise<void> =>
-  updateSetting<RulesPatch>(rulesKey(sportId), {}, (before) => ({ ...before, ...patch }))
+  updateSetting<RulesPatch>(rulesKey(sportId), {}, (before) => ({
+    ...(isRulesPatch(before) ? before : {}),
+    ...patch,
+  }))
 
 /** Rallies after which a rally-mode session ends on its own; 0 = no limit (the default). */
 export const loadRallyLimit = (sportId: SportId): Promise<number> =>
