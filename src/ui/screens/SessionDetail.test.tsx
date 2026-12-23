@@ -1,7 +1,13 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test } from 'vitest'
-import { clearAll, getSession, saveSession, type SessionRecord } from '../../store/db.ts'
+import {
+  clearAll,
+  getSession,
+  saveSession,
+  updateSession,
+  type SessionRecord,
+} from '../../store/db.ts'
 import { SessionDetail } from './SessionDetail.tsx'
 
 const hits = (n: number, start: number) =>
@@ -61,4 +67,77 @@ test('a rally deleted by mistake comes back with Undo', async () => {
   await user.click(screen.getByRole('button', { name: 'Undo' }))
   await expect.poll(async () => (await getSession('s1'))?.rallies).toEqual(session.rallies)
   expect(screen.queryByText('Rally 1 deleted.')).toBeNull()
+})
+
+const correctTo = async (user: ReturnType<typeof userEvent.setup>, n: number, value: string) => {
+  await user.click(await screen.findByRole('button', { name: `Correct rally ${n}` }))
+  const field = screen.getByRole('spinbutton')
+  await user.clear(field)
+  if (value) await user.type(field, value)
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+}
+
+test('Undo puts back the rally as it was deleted, in its place among those left', async () => {
+  const user = userEvent.setup()
+  await saveSession({
+    ...session,
+    rallies: [rally(5, 1000), rally(12, 20_000), rally(3, 30_000), rally(9, 40_000)],
+  })
+  render(<SessionDetail id="s1" />)
+  await user.click(await screen.findByRole('button', { name: 'Correct rally 3' }))
+  // Another tab corrects that rally before it is deleted here, then deletes the first one.
+  await updateSession('s1', (s) => ({
+    ...s,
+    rallies: s.rallies.map((r, i) => (i === 2 ? { ...r, count: 4 } : r)),
+  }))
+  await user.click(screen.getByRole('button', { name: 'Delete rally' }))
+  const undo = await screen.findByRole('button', { name: 'Undo' })
+  await updateSession('s1', (s) => ({ ...s, rallies: s.rallies.slice(1) }))
+  await user.click(undo)
+  await expect
+    .poll(async () => (await getSession('s1'))?.rallies.map((r) => r.count ?? r.hits.length))
+    .toEqual([12, 4, 9])
+})
+
+test('a correction keeps the one another tab made meanwhile', async () => {
+  const user = userEvent.setup()
+  render(<SessionDetail id="s1" />)
+  await screen.findByRole('button', { name: 'Correct rally 1' })
+  await updateSession('s1', (s) => ({
+    ...s,
+    rallies: s.rallies.map((r, i) => (i === 0 ? { ...r, count: 40 } : r)),
+  }))
+  await correctTo(user, 2, '30')
+  await expect
+    .poll(async () => (await getSession('s1'))?.rallies.map((r) => r.count))
+    .toEqual([40, 30])
+})
+
+test('a session deleted in another tab does not come back with a correction', async () => {
+  const user = userEvent.setup()
+  render(<SessionDetail id="s1" />)
+  await screen.findByRole('button', { name: 'Correct rally 1' })
+  await clearAll()
+  await correctTo(user, 1, '9')
+  await screen.findByRole('heading', { name: 'This session is gone' })
+  expect(await getSession('s1')).toBeUndefined()
+})
+
+test('a count is read as typed, and one no rally can reach is refused', async () => {
+  const user = userEvent.setup()
+  render(<SessionDetail id="s1" />)
+  await correctTo(user, 1, '1e3')
+  await expect.poll(async () => (await getSession('s1'))?.rallies[0]?.count).toBe(1000)
+  await correctTo(user, 1, '99999999999')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect((await getSession('s1'))?.rallies[0]?.count).toBe(1000)
+})
+
+test('the keyboard stays in the table while a rally is corrected', async () => {
+  const user = userEvent.setup()
+  render(<SessionDetail id="s1" />)
+  await user.click(await screen.findByRole('button', { name: 'Correct rally 2' }))
+  expect(document.activeElement).toBe(screen.getByRole('spinbutton'))
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Correct rally 2')
 })

@@ -31,6 +31,7 @@ export function DayChart({ points }: { points: DayPoint[] }) {
   const active = hover !== null ? points[hover] : undefined
   const last = points.length - 1
 
+  // touch-pan-y: a thumb that lands here still scrolls the page; sideways, it reads the days.
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
     const px = ((e.clientX - rect.left) / rect.width) * W
@@ -74,7 +75,7 @@ export function DayChart({ points }: { points: DayPoint[] }) {
         </div>
         <svg
           viewBox={`0 0 ${W} ${H}`}
-          className="h-auto min-w-0 flex-1 touch-none"
+          className="h-auto min-w-0 flex-1 touch-pan-y"
           aria-hidden="true"
           onPointerMove={onMove}
           onPointerDown={onMove}

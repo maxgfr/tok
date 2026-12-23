@@ -31,3 +31,12 @@ test('the longest rally is drawn as the best', () => {
     'var(--color-best)',
   ])
 })
+
+test('a thumb that lands on the day chart can still scroll the page', () => {
+  const { container } = render(
+    <DayChart points={[{ day: '2026-10-12', best: 4, average: 2, rallies: 3 }]} />,
+  )
+  const classes = container.querySelector('figure svg')?.getAttribute('class') ?? ''
+  expect(classes).toMatch(/touch-pan-y/)
+  expect(classes).not.toMatch(/touch-none/)
+})

@@ -3,16 +3,19 @@ import { SPORTS, sport, type SportId } from '../../engine/sports.ts'
 import { dailySeries, summarize } from '../../engine/stats.ts'
 import { asSessionLike, listSummaries, type SessionSummary } from '../../store/db.ts'
 import { DayChart } from '../components/DayChart.tsx'
+import { StorageBlocked } from '../components/StorageBlocked.tsx'
 import { fmtDate, fmtTime, plural } from '../format.ts'
+import { go } from '../router.ts'
 
 export function History() {
   // Summaries: the counts of each rally, not every hit of every session.
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null)
+  const [blocked, setBlocked] = useState(false)
   const [filter, setFilter] = useState<SportId | null>(null)
   const [now] = useState(() => Date.now())
 
   useEffect(() => {
-    void listSummaries().then(setSessions)
+    listSummaries().then(setSessions, () => setBlocked(true))
   }, [])
 
   const sports = useMemo(
@@ -31,6 +34,7 @@ export function History() {
     }
   }, [sessions, active, now])
 
+  if (blocked) return <StorageBlocked />
   if (!sessions) return <main className="flex-1" />
 
   if (sessions.length === 0) {
@@ -123,10 +127,17 @@ export function History() {
             {mine.map((s) => {
               const best = Math.max(0, ...s.rallyCounts)
               return (
-                <tr key={s.id} className="border-b border-rule hover:bg-slate-2">
+                // The date is the link, for the keyboard; a tap anywhere else on the line opens it too.
+                // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
+                <tr
+                  key={s.id}
+                  onClick={() => go(`/history/${encodeURIComponent(s.id)}`)}
+                  className="cursor-pointer border-b border-rule hover:bg-slate-2"
+                >
                   <td className="py-0">
                     <a
                       href={`#/history/${encodeURIComponent(s.id)}`}
+                      onClick={(e) => e.stopPropagation()}
                       aria-label={`Session of ${fmtDate(s.startedAt)}, ${fmtTime(s.startedAt)}`}
                       className="flex min-h-12 flex-col justify-center pr-2 text-chalk no-underline"
                     >

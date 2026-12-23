@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Film, Pencil, Trash2 } from 'lucide-react'
 import { matchPoints } from '../../engine/live.ts'
 import { replay } from '../../engine/scoring/index.ts'
@@ -6,24 +6,36 @@ import { sport } from '../../engine/sports.ts'
 import { rallyCount, tempo } from '../../engine/stats.ts'
 import type { Rally } from '../../engine/types.ts'
 import { deleteVideo } from '../../record/videoStore.ts'
-import { deleteSession, getSession, saveSession, type SessionRecord } from '../../store/db.ts'
+import { deleteSession, getSession, updateSession, type SessionRecord } from '../../store/db.ts'
 import { RallyBars } from '../components/RallyBars.tsx'
+import { StorageBlocked } from '../components/StorageBlocked.tsx'
 import { capital, fmtDate, fmtDuration, fmtTime, plural } from '../format.ts'
 import { go } from '../router.ts'
 
+/** Far beyond any real rally, and short enough for every screen that shows it. */
+const MAX_COUNT = 99_999
+
 export function SessionDetail({ id }: { id: string }) {
   const [session, setSession] = useState<SessionRecord | null | undefined>(undefined)
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [blocked, setBlocked] = useState(false)
+  // null until asked once: after "Keep it", the focus goes back to the button.
+  const [confirmDelete, setConfirmDelete] = useState<boolean | null>(null)
+  const [deleteFailed, setDeleteFailed] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
   // The rally being corrected, and the count typed so far.
   const [editing, setEditing] = useState<{ index: number; draft: string } | null>(null)
-  // The rallies as they were before the last deletion, for Undo.
-  const [deleted, setDeleted] = useState<{ index: number; rallies: Rally[] } | null>(null)
+  // The last rally deleted, as it was, and the place it had on screen, for Undo.
+  const [deleted, setDeleted] = useState<{ index: number; rally: Rally } | null>(null)
+  const pencils = useRef<(HTMLButtonElement | null)[]>([])
 
   useEffect(() => {
-    void getSession(id).then((s) => setSession(s ?? null))
+    getSession(id).then(
+      (s) => setSession(s ?? null),
+      () => setBlocked(true),
+    )
   }, [id])
 
+  if (blocked) return <StorageBlocked />
   if (session === undefined) return <main className="flex-1" />
   if (session === null) {
     return (
@@ -50,31 +62,67 @@ export function SessionDetail({ id }: { id: string }) {
       : null
 
   // Detection is experimental: the player has the last word on every rally.
-  const keep = async (rallies: SessionRecord['rallies']) => {
-    const next = { ...session, rallies }
+  // Applied to the session as stored now: another tab may have corrected it too.
+  const keep = async (change: (rallies: Rally[]) => Rally[]) => {
+    let next: SessionRecord | undefined
     try {
-      await saveSession(next)
+      next = await updateSession(id, (s) => ({ ...s, rallies: change(s.rallies) }))
     } catch {
       // Storage refused (full: it is shared with every app of this site): nothing changed.
       setSaveFailed(true)
       return false
     }
     setSaveFailed(false)
-    setSession(next)
+    setSession(next ?? null)
     setEditing(null)
     setDeleted(null)
     return true
   }
-  const correct = (index: number, count: number) =>
-    keep(session.rallies.map((r, i) => (i === index ? { ...r, count } : r)))
-  const removeRally = async (index: number) => {
-    const before = session.rallies
-    if (await keep(before.filter((_, i) => i !== index))) setDeleted({ index, rallies: before })
+  const stopEditing = (index: number) => {
+    setEditing(null)
+    pencils.current[index]?.focus()
   }
+  /** Where the rally shown at `index` is now: another tab may have deleted one before it. */
+  const placeOf = (all: Rally[], index: number) => {
+    const at = session.rallies[index]?.startedAt
+    return all[index]?.startedAt === at ? index : all.findIndex((r) => r.startedAt === at)
+  }
+  const correct = async (index: number, count: number) => {
+    const change = (all: Rally[]) => {
+      const place = placeOf(all, index)
+      return all.map((r, i) => (i === place ? { ...r, count } : r))
+    }
+    if (await keep(change)) {
+      pencils.current[index]?.focus()
+    }
+  }
+  const removeRally = async (index: number) => {
+    // The one really deleted: another tab may have corrected it, or deleted it already.
+    let rally: Rally | undefined
+    const without = (all: Rally[]) => {
+      const place = placeOf(all, index)
+      rally = all[place]
+      return all.filter((_, i) => i !== place)
+    }
+    if ((await keep(without)) && rally) setDeleted({ index, rally })
+  }
+  /** Puts the rally back in its place by time: others may have gone since. */
+  const undoRemove = (rally: Rally) =>
+    keep((all) => {
+      if (all.some((r) => r.startedAt === rally.startedAt)) return all
+      const after = all.findIndex((r) => r.startedAt > rally.startedAt)
+      return after < 0 ? [...all, rally] : [...all.slice(0, after), rally, ...all.slice(after)]
+    })
 
   const remove = async () => {
-    await Promise.all((session.videos ?? []).map(deleteVideo))
-    await deleteSession(session.id)
+    try {
+      // The session first: if that fails, its videos are still there.
+      await deleteSession(session.id)
+      await Promise.all((session.videos ?? []).map(deleteVideo))
+    } catch {
+      setDeleteFailed(true)
+      return
+    }
     go('/history')
   }
 
@@ -104,8 +152,8 @@ export function SessionDetail({ id }: { id: string }) {
             <span className="text-side-b">{match.setsWon.B}</span>
           </p>
           <p className="text-lg">
-            <span className="text-side-a">{session.match.names.A}</span> vs{' '}
-            <span className="text-side-b">{session.match.names.B}</span>
+            <bdi className="text-side-a">{session.match.names.A}</bdi> vs{' '}
+            <bdi className="text-side-b">{session.match.names.B}</bdi>
             {match.winner ? ` · ${session.match.names[match.winner]} won` : ' · unfinished'}
           </p>
           {match.sets.length > 0 && (
@@ -150,7 +198,8 @@ export function SessionDetail({ id }: { id: string }) {
             <span className="flex-1">Rally {deleted.index + 1} deleted.</span>
             <button
               type="button"
-              onClick={() => void keep(deleted.rallies)}
+              autoFocus
+              onClick={() => void undoRemove(deleted.rally)}
               className="min-h-11 font-semibold text-chalk underline underline-offset-4"
             >
               Undo
@@ -209,6 +258,9 @@ export function SessionDetail({ id }: { id: string }) {
                   )}
                   <td className="text-right">
                     <button
+                      ref={(el) => {
+                        pencils.current[i] = el
+                      }}
                       type="button"
                       onClick={() => setEditing({ index: i, draft: String(counts[i]) })}
                       aria-label={`Correct rally ${i + 1}`}
@@ -225,13 +277,19 @@ export function SessionDetail({ id }: { id: string }) {
                         className="flex flex-wrap items-center gap-2 font-sans text-base"
                         onSubmit={(e) => {
                           e.preventDefault()
-                          const n = Number.parseInt(editing.draft, 10)
-                          if (Number.isFinite(n) && n >= 0) void correct(i, n)
+                          // Number, not parseInt: "1e3" is a thousand, not 1.
+                          const n = Number(editing.draft)
+                          if (editing.draft && Number.isInteger(n) && n >= 0 && n <= MAX_COUNT) {
+                            void correct(i, n)
+                          }
                         }}
                       >
                         <input
                           type="number"
                           min={0}
+                          max={MAX_COUNT}
+                          required
+                          autoFocus
                           inputMode="numeric"
                           value={editing.draft}
                           onChange={(e) => setEditing({ index: i, draft: e.target.value })}
@@ -246,7 +304,7 @@ export function SessionDetail({ id }: { id: string }) {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setEditing(null)}
+                          onClick={() => stopEditing(i)}
                           className="min-h-11 rounded-lg px-3 font-semibold text-chalk-dim hover:text-chalk"
                         >
                           Cancel
@@ -268,11 +326,17 @@ export function SessionDetail({ id }: { id: string }) {
         </table>
       </section>
 
+      {deleteFailed && (
+        <p role="alert" className="rounded-xl bg-side-b px-4 py-2 font-semibold text-slate">
+          Could not delete this session. Reload, then try again.
+        </p>
+      )}
       <div className="mt-auto flex justify-end gap-2 pt-4">
         {confirmDelete ? (
           <>
             <button
               type="button"
+              autoFocus
               onClick={() => setConfirmDelete(false)}
               className="min-h-11 rounded-lg px-4 font-semibold text-chalk-dim"
             >
@@ -289,6 +353,7 @@ export function SessionDetail({ id }: { id: string }) {
         ) : (
           <button
             type="button"
+            autoFocus={confirmDelete === false}
             onClick={() => setConfirmDelete(true)}
             className="flex min-h-11 items-center gap-2 rounded-lg px-4 font-semibold text-chalk-dim hover:text-side-b"
           >

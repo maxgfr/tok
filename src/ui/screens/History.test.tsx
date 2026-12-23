@@ -56,3 +56,12 @@ test('a best of 0 is not shown as the record', async () => {
   expect(best.textContent).toBe('0')
   expect(best.className).not.toMatch(/text-best/)
 })
+
+test('a tap anywhere on a line opens its session', async () => {
+  await saveSession(played('a', Date.UTC(2026, 9, 10, 10), [4, 8]))
+  render(<History />)
+  within(await screen.findByRole('table'))
+    .getByRole('cell', { name: 'Rally' })
+    .click()
+  expect(window.location.hash).toBe('#/history/a')
+})
