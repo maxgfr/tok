@@ -160,35 +160,38 @@ export async function saveSession(session: SessionRecord): Promise<void> {
   ])
 }
 
-/** The session, with the counts corrected in `stored`: what is played never sets a count itself. */
-export function withCorrections(session: SessionRecord, stored?: SessionRecord): SessionRecord {
-  const counts = new Map(stored?.rallies.map((r) => [r.startedAt, r.count]))
-  if (![...counts.values()].some((count) => count !== undefined)) return session
-  const rallies = session.rallies.map((r) => {
-    const count = counts.get(r.startedAt)
-    return count === undefined ? r : { ...r, count }
+/** The rallies a session being played has already saved, by their start: `seen`. */
+type Seen = ReadonlySet<number>
+
+/**
+ * A session being played, with what other tabs did to it as stored: a count
+ * corrected there stays (what is played never sets one itself), and a rally
+ * already saved that is stored no more was deleted there.
+ */
+export function withChangesElsewhere(
+  session: SessionRecord,
+  stored: SessionRecord | undefined,
+  seen: Seen,
+): SessionRecord {
+  const there = new Map(stored?.rallies.map((r) => [r.startedAt, r]))
+  const rallies = session.rallies.flatMap((rally) => {
+    const kept = there.get(rally.startedAt)
+    if (!kept) return seen.has(rally.startedAt) ? [] : [rally]
+    return [kept.count === undefined ? rally : { ...rally, count: kept.count }]
   })
   return { ...session, rallies }
 }
 
-/** Saves a session being played over what is stored: counts corrected in another tab stay. */
-export async function savePlayed(session: SessionRecord): Promise<SessionRecord> {
-  return (await updateSession(session.id, (stored) => withCorrections(session, stored), session))!
-}
-
 /**
- * Changes a session as it is stored now, in one transaction: another tab may
- * have corrected it since this one read it. When it is not stored, `fallback`
- * is saved, or nothing.
+ * Reads the session as stored and writes what `change` makes of it, in one
+ * transaction. Undefined when that is nothing: nothing is written then.
  */
-export async function updateSession(
+async function changeStored(
   id: string,
-  change: (session: SessionRecord) => SessionRecord,
-  fallback?: SessionRecord,
+  change: (stored: SessionRecord | undefined) => SessionRecord | undefined,
 ): Promise<SessionRecord | undefined> {
   const tx = (await db()).transaction(['sessions', 'summaries'], 'readwrite')
-  const stored = await tx.objectStore('sessions').get(id)
-  const next = stored ? change(stored) : fallback
+  const next = change(await tx.objectStore('sessions').get(id))
   if (!next) return undefined
   await Promise.all([
     tx.objectStore('sessions').put(next),
@@ -197,6 +200,28 @@ export async function updateSession(
   ])
   return next
 }
+
+/**
+ * Saves a session being played over what is stored, with what other tabs did
+ * to it. Undefined when it was deleted and nothing was played since.
+ */
+export const savePlayed = (
+  session: SessionRecord,
+  seen: Seen = new Set(),
+): Promise<SessionRecord | undefined> =>
+  changeStored(session.id, (stored) => {
+    const next = withChangesElsewhere(session, stored, seen)
+    return stored || next.rallies.length ? next : undefined
+  })
+
+/**
+ * Changes a session as it is stored now, in one transaction: another tab may
+ * have corrected it since this one read it. Undefined when it was deleted.
+ */
+export const updateSession = (
+  id: string,
+  change: (session: SessionRecord) => SessionRecord,
+): Promise<SessionRecord | undefined> => changeStored(id, (stored) => stored && change(stored))
 
 /** Every session's summary, newest first: what History and the verdicts read. */
 export async function listSummaries(): Promise<SessionSummary[]> {

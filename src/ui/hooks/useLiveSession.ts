@@ -16,10 +16,11 @@ import { buzz } from '../../device/haptics.ts'
 import {
   asSessionLike,
   deleteSession,
+  getSession,
   listSummaries,
   savePlayed,
   saveSession,
-  withCorrections,
+  withChangesElsewhere,
   type SessionRecord,
   type VideoRef,
 } from '../../store/db.ts'
@@ -138,8 +139,11 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
   const [earlier, setEarlier] = useState<SessionLike[] | null>(null)
   const [verdict, setVerdict] = useState<RallyVerdict | null>(null)
   const savedOnce = useRef(false)
-  // The session as last read back from storage, with the counts corrected in another tab.
+  // The session as last read back from storage, with what other tabs did to it.
   const stored = useRef<SessionRecord | undefined>(undefined)
+  // The finished rallies saved so far. One of them that is stored no more was deleted in
+  // another tab: a finished rally never leaves this one to come back later.
+  const seen = useRef(new Set<number>())
   // Once finish() has started, it owns the last write.
   const finishing = useRef(false)
   // A new array with the same sensors must not look like a change.
@@ -263,19 +267,23 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
     [id, config, startedAt, stableSensors, rules, videos],
   )
 
+  const savePlay = useCallback(async (session: SessionRecord) => {
+    const saved = await savePlayed(session, seen.current)
+    stored.current = saved
+    for (const rally of saved?.rallies ?? []) seen.current.add(rally.startedAt)
+    return saved
+  }, [])
+
   // Persist as rallies complete, so a crash or a closed tab loses at most one rally.
   useEffect(() => {
     if (finishing.current) return
     if (state.rallies.length === 0 && !savedOnce.current) return
     savedOnce.current = true
-    savePlayed(record(null, state.rallies)).then(
-      (saved) => {
-        stored.current = saved
-        setSaveFailed(false)
-      },
+    savePlay(record(null, state.rallies)).then(
+      () => setSaveFailed(false),
       () => setSaveFailed(true),
     )
-  }, [state.rallies, record])
+  }, [state.rallies, record, savePlay])
 
   /** Every rally, the one in progress closed as it stands. */
   const ralliesNow = useCallback(
@@ -298,14 +306,17 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
       return
     }
     savedOnce.current = true
-    const session = record(null, rallies)
-    // Being closed, the page has no time to read first: it writes over what it last read.
-    // Back on screen, it reads what other tabs did meanwhile.
-    const saving = hidden
-      ? saveSession(withCorrections(session, stored.current))
-      : savePlayed(session).then((saved) => {
-          stored.current = saved
-        })
+    let session = record(null, rallies)
+    let saving: Promise<unknown>
+    if (hidden) {
+      // Being closed, the page has no time to read first: it goes by what it last read.
+      session = withChangesElsewhere(session, stored.current, seen.current)
+      if (session.rallies.length === 0) return
+      saving = saveSession(session)
+    } else {
+      // Back on screen, it reads what other tabs did meanwhile.
+      saving = savePlay(session)
+    }
     saving.catch(() => setSaveFailed(true))
   })
   useEffect(() => {
@@ -357,7 +368,8 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
         else delete session.videos
       }
       try {
-        await savePlayed(session)
+        // Deleted in another tab, and nothing played since: it stays deleted.
+        if (!(await savePlay(session))) return null
       } catch (error) {
         // Not saved: the session stays open, so End can be tried again.
         finishing.current = false
@@ -366,15 +378,16 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
       }
       return id
     },
-    [ralliesNow, record, id],
+    [ralliesNow, record, savePlay, id],
   )
 
   const discard = useCallback(async () => {
     // From here on nothing is written; what was saved rally by rally goes too.
     finishing.current = true
-    const rallies = ralliesNow()
+    const played = record(now(), ralliesNow())
+    const thrown = withChangesElsewhere(played, await getSession(id), seen.current)
     await deleteSession(id)
-    return rallies.length ? record(now(), rallies) : null
+    return thrown.rallies.length ? thrown : null
   }, [id, ralliesNow, record])
 
   return {

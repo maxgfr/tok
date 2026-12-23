@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import type { SensorKind } from '../../engine/types.ts'
 import {
   clearAll,
+  deleteSession,
   getSession,
   saveSession,
   setSetting,
@@ -443,4 +444,41 @@ test('once the rallies asked for are played, a hit opens no other one', async ()
   })
   expect(result.current.inRally).toBe(false)
   expect(result.current.rallies).toHaveLength(2)
+})
+
+test('what was deleted in another tab does not come back with the next rally', async () => {
+  const config = { ...DEFAULT_CONFIG, input: 'manual' as const }
+  const { result } = renderHook(() => useLiveSession(config, ['manual']))
+  const { id } = result.current
+  const kept = async () => (await getSession(id))?.rallies.map((r) => r.hits.length) ?? null
+  const play = async (hits: number) => {
+    // Rallies are told apart by the millisecond they start.
+    await new Promise((r) => setTimeout(r, 5))
+    act(() => {
+      for (let i = 0; i < hits; i += 1) result.current.tap()
+      result.current.endRally()
+    })
+  }
+  await play(4)
+  await play(3)
+  await waitFor(async () => expect(await kept()).toEqual([4, 3]))
+  // Saved, and this tab knows it.
+  await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+  await updateSession(id, (s) => ({ ...s, rallies: s.rallies.slice(1) }))
+  await play(5)
+  await waitFor(async () => expect(await kept()).toEqual([3, 5]))
+  await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+
+  await deleteSession(id)
+  await play(2)
+  await waitFor(async () => expect(await kept()).toEqual([2]))
+  await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+
+  await deleteSession(id)
+  let ended: string | null = 'not ended'
+  await act(async () => {
+    ended = await result.current.finish()
+  })
+  expect(ended).toBeNull()
+  expect(await kept()).toBeNull()
 })
