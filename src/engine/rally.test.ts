@@ -140,6 +140,17 @@ describe('rally state machine', () => {
     expect(state.phase).toBe('idle')
   })
 
+  test('a lone tap is kept when the silence ends its rally', () => {
+    const { ended } = run(
+      [
+        { type: 'hit', hit: hit(1000, 'manual') },
+        { type: 'tick', t: 5000 },
+      ],
+      { ...CFG, minHits: 2 },
+    )
+    expect(ended.map((r) => [r.hits.length, r.endReason])).toEqual([[1, 'timeout']])
+  })
+
   test('a manual end keeps a short rally', () => {
     const { ended } = run(
       [

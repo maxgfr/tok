@@ -17,7 +17,7 @@ export interface RallyConfig {
   timeoutMs: number
   /** Sensor hits closer than this to the previous one are echoes, not hits. */
   refractoryMs: number
-  /** Rallies with fewer hits that end on their own are noise, not rallies. */
+  /** Rallies with fewer hits, none of them a tap, that end on their own are noise. */
   minHits: number
   /** How long a lone sensor hit waits for a second one before it is dropped. */
   confirmMs: number
@@ -70,7 +70,11 @@ function close(
 ): RallyTransition {
   const first = state.hits[0]
   if (!first) return unchanged(idleRally())
-  if (reason !== 'manual' && state.hits.length < cfg.minHits) return unchanged(idleRally())
+  // A tap is no noise: one is enough, whoever ends the rally.
+  const tapped = state.hits.some((h) => h.sources.includes('manual'))
+  if (reason !== 'manual' && !tapped && state.hits.length < cfg.minHits) {
+    return unchanged(idleRally())
+  }
   return {
     state: idleRally(),
     ended: { startedAt: first.t, endedAt, hits: state.hits, endReason: reason },
