@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test } from 'vitest'
 import {
@@ -66,7 +66,8 @@ test('a rally deleted by mistake comes back with Undo', async () => {
   await screen.findByText('Rally 1 deleted.')
   await user.click(screen.getByRole('button', { name: 'Undo' }))
   await expect.poll(async () => (await getSession('s1'))?.rallies).toEqual(session.rallies)
-  expect(screen.queryByText('Rally 1 deleted.')).toBeNull()
+  // Stored first, then shown: the message goes a moment later.
+  await waitFor(() => expect(screen.queryByText('Rally 1 deleted.')).toBeNull())
 })
 
 const correctTo = async (user: ReturnType<typeof userEvent.setup>, n: number, value: string) => {
