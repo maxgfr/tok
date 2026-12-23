@@ -335,6 +335,13 @@ export function Settings() {
           className="text-chalk underline decoration-rule underline-offset-4 hover:decoration-chalk"
         >
           Read the source
+        </a>{' '}
+        or{' '}
+        <a
+          href="about/"
+          className="text-chalk underline decoration-rule underline-offset-4 hover:decoration-chalk"
+        >
+          read about tok
         </a>
         .
       </footer>

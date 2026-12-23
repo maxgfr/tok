@@ -56,6 +56,26 @@ const VENDORED_INERT = {
   ],
 }
 
+// What the pages say about themselves to search engines: the site's own address
+// in the canonical and og tags, the schema.org vocabulary name in the JSON-LD
+// block, and links to the other sites of maxgfr.fr. Nothing here is loaded by
+// the page, and the exception holds for these exact hosts and files only, so
+// the app's own scripts still cannot name them.
+const ABOUT_HOSTS = [
+  'tok.maxgfr.fr',
+  'maxgfr.fr',
+  'schema.org',
+  'bracketeer.maxgfr.fr',
+  'cadence.maxgfr.fr',
+  'spots.maxgfr.fr',
+  'versus.maxgfr.fr',
+]
+const PAGE_HOSTS = {
+  'index.html': ['tok.maxgfr.fr', 'maxgfr.fr', 'schema.org'],
+  'about/index.html': ABOUT_HOSTS,
+  'about/fr/index.html': ABOUT_HOSTS,
+}
+
 // Files worth reading. Images and fonts cannot issue requests.
 const SCANNED = new Set(['.js', '.mjs', '.cjs', '.css', '.html', '.json', '.webmanifest'])
 
@@ -96,7 +116,8 @@ for await (const path of walk(dist)) {
   const source = await readFile(path, 'utf8')
   const where = relative(dist, path)
 
-  const inert = VENDORED_INERT[where.split('\\').join('/')] ?? []
+  const file = where.split('\\').join('/')
+  const inert = VENDORED_INERT[file] ?? PAGE_HOSTS[file] ?? []
   for (const [match, host] of source.matchAll(URL_PATTERN)) {
     const h = host.toLowerCase()
     if (!isAllowed(h) && !inert.includes(h)) violations.push(`${where}: external origin ${match}`)

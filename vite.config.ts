@@ -135,9 +135,19 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,ico,txt,woff2,webmanifest}'],
         // move.html copies the data of the old address: a page of its own, always
         // from the network, never answered with the app's.
-        globIgnores: ['models/**', '**/vision.worker-*.js', 'move.html'],
+        // What search engines read is not part of the app either.
+        globIgnores: [
+          'models/**',
+          '**/vision.worker-*.js',
+          'move.html',
+          'about/**',
+          'robots.txt',
+          'og.png',
+        ],
         navigateFallback: `${BASE}index.html`,
-        navigateFallbackDenylist: [/^\/move\.html/],
+        navigateFallbackDenylist: [
+          /^\/(?:move\.html|about(?:\/|$)|robots\.txt|sitemap\.xml|og\.png)/,
+        ],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         runtimeCaching: [
           {

@@ -4,11 +4,42 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 
-    <title>tok — rally & score counter</title>
+    <title>tok: rally counter and scoreboard for ball sports</title>
     <meta
       name="description"
-      content="Counts every hit of a rally from sound, motion and camera — beach rackets, volleyball, table tennis and more — keeps match score and records your sessions. Everything runs in your browser: no account, no server."
+      content="Count the hits of a rally by tapping, with earbuds or by sound, keep the score of a match and film the session. Free, offline, no account, nothing uploaded."
     />
+    <link rel="canonical" href="https://tok.maxgfr.fr/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="tok" />
+    <meta property="og:title" content="tok: rally counter and scoreboard for ball sports" />
+    <meta
+      property="og:description"
+      content="Count the hits of a rally by tapping, with earbuds or by sound, keep the score of a match and film the session. Free, offline, no account, nothing uploaded."
+    />
+    <meta property="og:url" content="https://tok.maxgfr.fr/" />
+    <meta property="og:image" content="https://tok.maxgfr.fr/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "tok",
+        "url": "https://tok.maxgfr.fr/",
+        "description": "Count the hits of a rally by tapping, with earbuds or by sound, keep the score of a match and film the session. Free, offline, no account, nothing uploaded.",
+        "image": "https://tok.maxgfr.fr/og.png",
+        "applicationCategory": "LifestyleApplication",
+        "operatingSystem": "Any",
+        "inLanguage": ["en"],
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
+        "sameAs": "https://github.com/maxgfr/tok",
+        "author": { "@type": "Person", "name": "Maxime Golfier", "url": "https://maxgfr.fr/" }
+      }
+    </script>
 
     <!-- Relative, deliberately: Vite prefixes the base onto a leading-slash
          href in dev but not in the build, so an absolute path is doubled on
@@ -25,7 +56,12 @@
   <body>
     <div id="root"></div>
     <noscript>
-      tok runs entirely in your browser, so it needs JavaScript. Nothing is sent anywhere.
+      <h1>tok, a rally counter and scoreboard for ball sports</h1>
+      <p>
+        Count the hits of a rally, keep the score of a match and film the session. tok runs entirely
+        in your browser, so it needs JavaScript. Nothing is sent anywhere.
+      </p>
+      <p><a href="about/">What tok counts, and what it misses</a></p>
     </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
