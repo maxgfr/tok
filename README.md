@@ -12,7 +12,7 @@ Local-first rally & score counter for volleyball, beach rackets, table tennis an
   - rally-point scoring for volleyball, beach volley, badminton, table tennis, pickleball and roundnet;
   - tennis and padel with games, sets and tie-breaks.
 
-  One tap on a half of the screen gives the point. Points per set, sets to win, win by two (or games per set and golden point for tennis and padel) start at the official rules and can be changed per sport in Settings.
+  One tap on a half of the screen gives the point. When the teams change ends, **Swap sides** turns the board so that each half stays in front of its team. Points per set, sets to win, win by two (or games per set and golden point for tennis and padel) start at the official rules and can be changed per sport in Settings.
 
 - **Auto (experimental)** hears every "tok" through the microphone, with a spectral-flux onset detector in an AudioWorklet. It can also feel impacts through the accelerometer, and on camera it follows the ball with MediaPipe's EfficientDet-Lite0 in a worker. The sensors are fused, so one hit counts once; taps still add what they miss, and you end each rally. Switch between Manual and Auto at any time during a session. Pick the microphone in Settings.
 - **Mic settings, during play**: tap the mic chip to see what the detector hears, set the sensitivity, turn the voice filter on or off (your own voice is not a hit), or go back to the default. It is kept per sport. **Restart** puts the rally in progress back at 0, and one tap takes it back until the next rally opens.

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowUpDown,
   AudioWaveform,
   Hand,
   Lock,
@@ -11,7 +12,7 @@ import {
   VideoOff,
   X,
 } from 'lucide-react'
-import type { Side } from '../../engine/scoring/index.ts'
+import { other, type Side } from '../../engine/scoring/index.ts'
 import type { Hit } from '../../engine/types.ts'
 import { maskTouches } from '../../device/selfNoise.ts'
 import { useWakeLock } from '../../device/wakeLock.ts'
@@ -672,6 +673,9 @@ const SIDE_TONE: Record<Side, string> = { A: 'text-side-a', B: 'text-side-b' }
 function MatchBoard({ session, config }: { session: LiveSession; config: LiveConfig }) {
   const match = session.match!
   const tennis = match.games !== null
+  // Which team is on the first half of the screen. Only the view turns: a team keeps its colour and its points.
+  const [first, setFirst] = useState<Side>('A')
+  const second = other(first)
   const half = (side: Side) => (
     <button
       type="button"
@@ -731,19 +735,19 @@ function MatchBoard({ session, config }: { session: LiveSession; config: LiveCon
 
   return (
     <main className="relative flex flex-1 flex-col landscape:flex-row">
-      {half('A')}
+      {half(first)}
       <div className="safe-x flex flex-wrap items-center gap-x-4 gap-y-1 border-y border-rule bg-slate-2 py-2 landscape:flex-col landscape:flex-nowrap landscape:justify-center landscape:border-x landscape:border-y-0 landscape:px-3">
         <div
           className="flex items-center gap-3 landscape:flex-col"
           aria-label={tennis ? 'Sets and games' : 'Sets'}
         >
-          {column('A')}
+          {column(first)}
           <span className="text-chalk-faint">sets{tennis ? ' · games' : ''}</span>
-          {column('B')}
+          {column(second)}
         </div>
         {match.sets.length > 0 && (
           <p className="figures text-lg text-chalk-dim" aria-label="Finished sets">
-            {match.sets.map((s) => `${s.A}–${s.B}`).join('  ')}
+            {match.sets.map((s) => `${s[first]}–${s[second]}`).join('  ')}
           </p>
         )}
         <p
@@ -754,13 +758,22 @@ function MatchBoard({ session, config }: { session: LiveSession; config: LiveCon
         </p>
         <button
           type="button"
+          onClick={() => setFirst(second)}
+          aria-label="Swap sides"
+          title="Swap sides: the teams changed ends"
+          className="ml-auto grid size-11 place-items-center rounded-lg text-chalk-dim hover:text-chalk landscape:ml-0"
+        >
+          <ArrowUpDown size={20} aria-hidden="true" className="landscape:rotate-90" />
+        </button>
+        <button
+          type="button"
           onClick={session.undoPoint}
-          className="ml-auto flex min-h-11 items-center gap-1 rounded-lg px-3 font-semibold text-chalk-dim hover:text-chalk landscape:ml-0"
+          className="flex min-h-11 items-center gap-1 rounded-lg px-3 font-semibold text-chalk-dim hover:text-chalk"
         >
           <Undo2 size={18} aria-hidden="true" /> Undo point
         </button>
       </div>
-      {half('B')}
+      {half(second)}
     </main>
   )
 }

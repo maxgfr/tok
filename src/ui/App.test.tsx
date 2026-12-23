@@ -297,6 +297,24 @@ test('a side left without a name still has one in the match', async () => {
   expect(screen.getByRole('button', { name: 'Point to B. Score 0' })).toBeTruthy()
 })
 
+test('swapping sides turns the board and leaves each team its points', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('radio', { name: /keep score/i }))
+  await user.type(await screen.findByLabelText('Side A'), '{Control>}a{/Control}Ana')
+  await user.type(screen.getByLabelText('Side B'), '{Control>}a{/Control}Bob')
+  await user.click(screen.getByRole('button', { name: /start table tennis/i }))
+  const halves = () =>
+    screen.getAllByRole('button', { name: /^Point to/ }).map((b) => b.getAttribute('aria-label'))
+  await user.click(await screen.findByRole('button', { name: /^Point to Ana/ }))
+  expect(halves()).toEqual(['Point to Ana. Score 1', 'Point to Bob. Score 0'])
+
+  await user.click(screen.getByRole('button', { name: 'Swap sides' }))
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Swap sides')
+  await user.click(screen.getByRole('button', { name: /^Point to Ana/ }))
+  expect(halves()).toEqual(['Point to Bob. Score 0', 'Point to Ana. Score 2'])
+})
+
 test('asking to end the session, then playing on, keeps the keyboard where it was', async () => {
   const user = userEvent.setup()
   render(<App />)
