@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { initialLive, liveStep, matchPoints, type LiveAction } from '../../engine/live.ts'
-import type { RallyConfig } from '../../engine/rally.ts'
+import {
+  initialLive,
+  liveStep,
+  matchPoints,
+  type LiveAction,
+  type LiveState,
+} from '../../engine/live.ts'
+import { idleRally, type RallyConfig } from '../../engine/rally.ts'
 import { replay, type MatchView, type ScoringRules, type Side } from '../../engine/scoring/index.ts'
 import { sport, type SportPreset } from '../../engine/sports.ts'
 import { judgeRally } from '../../engine/judge.ts'
@@ -18,7 +24,7 @@ import {
   type VideoRef,
 } from '../../store/db.ts'
 import { loadAutoEnd, loadGoal } from '../coach.ts'
-import { loadRules } from '../sportSettings.ts'
+import { loadRallyLimit, loadRules } from '../sportSettings.ts'
 import type { LiveConfig } from '../config.ts'
 import { useLatest } from './useLatest.ts'
 
@@ -49,6 +55,10 @@ export interface LiveSession {
   /** The player's goal for this sport, 0 when none. */
   goal: number
   verdict: RallyVerdict | null
+  /** Rallies the session lasts, 0 for no limit. */
+  rallyLimit: number
+  /** They are all played: the session is about to end, and no hit counts any more. */
+  over: boolean
   dispatch: (action: LiveAction) => void
   tap: () => void
   /** A hit picked up by the sensors (already fused). */
@@ -100,11 +110,27 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
     }),
     [preset, config.mode, config.input, autoEnd],
   )
+  // Rally mode: the number of rallies the player asked for (Settings), 0 for no limit.
+  const [rallyLimit, setRallyLimit] = useState(0)
+  useEffect(() => {
+    if (config.mode === 'rally') void loadRallyLimit(config.sportId).then(setRallyLimit)
+  }, [config.mode, config.sportId])
+  const allPlayed = (s: LiveState): boolean => rallyLimit > 0 && s.rallies.length >= rallyLimit
+  const isOver = (s: LiveState): boolean => allPlayed(s) && s.rally.phase !== 'rally'
   const [state, dispatch] = useReducer(
-    (s: ReturnType<typeof initialLive>, a: LiveAction) => liveStep(s, a, rallyConfig),
+    // All the rallies asked for are played: a hit opens no other one while the session ends.
+    (s: LiveState, a: LiveAction): LiveState => {
+      if (a.type !== 'hit') return liveStep(s, a, rallyConfig)
+      if (isOver(s)) return s
+      const next = liveStep(s, a, rallyConfig)
+      // Nor does the late hit that shows the silence had ended the last one.
+      const endedLast = next.rallies.length > s.rallies.length && allPlayed(next)
+      return endedLast ? { ...next, rally: idleRally() } : next
+    },
     undefined,
     initialLive,
   )
+  const over = isOver(state)
   const [id] = useState(() => crypto.randomUUID())
   const [startedAt] = useState(() => Date.now())
   // Every earlier session: null until loaded, and no verdict before then (a
@@ -305,11 +331,12 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
   )
 
   const tap = useCallback(() => {
+    if (over) return
     const hit: Hit = { t: now(), sources: ['manual'], confidence: 1 }
     setVerdict(null)
     dispatch({ type: 'hit', hit })
     buzz(8)
-  }, [])
+  }, [over])
 
   const sense = useCallback((hit: Hit) => {
     // A clock glitch must never stamp a hit in the future: the rally would
@@ -363,6 +390,8 @@ export function useLiveSession(config: LiveConfig, sensors: SensorKind[]): LiveS
     todayBest: standing.todayBest,
     goal,
     verdict: inRally ? null : verdict,
+    rallyLimit,
+    over,
     dispatch,
     tap,
     sense,

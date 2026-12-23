@@ -426,3 +426,21 @@ test('a count corrected in another tab outlives the rallies played after it', as
   await act(async () => void (await result.current.finish()))
   expect(await kept()).toEqual([9, 3])
 })
+
+test('once the rallies asked for are played, a hit opens no other one', async () => {
+  await setSetting('rallyLimit:table-tennis', 2)
+  const config = { ...DEFAULT_CONFIG, input: 'manual' as const }
+  const { result } = renderHook(() => useLiveSession(config, ['manual']))
+  // The limit is read from the settings.
+  await act(async () => void (await new Promise((r) => setTimeout(r, 50))))
+  for (let i = 0; i < 2; i += 1) {
+    act(() => result.current.tap())
+    act(() => result.current.endRally())
+  }
+  act(() => {
+    result.current.tap()
+    result.current.sense({ t: Date.now(), sources: ['manual'], confidence: 1 })
+  })
+  expect(result.current.inRally).toBe(false)
+  expect(result.current.rallies).toHaveLength(2)
+})

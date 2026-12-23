@@ -29,7 +29,6 @@ import { Tally } from '../components/Tally.tsx'
 import { requestPersistence, type SessionRecord, type VideoRef } from '../../store/db.ts'
 import { saveConfig, type InputMode, type LiveConfig } from '../config.ts'
 import { loadMicDevice } from '../micDevice.ts'
-import { loadRallyLimit } from '../sportSettings.ts'
 import { useLiveSession, type LiveSession } from '../hooks/useLiveSession.ts'
 import { useCamera } from '../hooks/useCamera.ts'
 import { useVision } from '../hooks/useVision.ts'
@@ -269,21 +268,13 @@ export function Live({ config: initial, onThrownAway }: Props) {
 
   // Rally mode with a session length set (Settings): after the last rally,
   // a moment for its verdict and chime, then the session ends on its own.
-  const [rallyLimit, setRallyLimit] = useState(0)
-  useEffect(() => {
-    void loadRallyLimit(config.sportId).then(setRallyLimit)
-  }, [config.sportId])
-  const limitReached =
-    config.mode === 'rally' &&
-    rallyLimit > 0 &&
-    session.rallies.length >= rallyLimit &&
-    !session.inRally
+  const { rallyLimit, over } = session
   const endRef = useLatest(end)
   useEffect(() => {
-    if (!limitReached) return
+    if (!over) return
     const timer = window.setTimeout(() => void endRef.current(), 1500)
     return () => window.clearTimeout(timer)
-  }, [limitReached, endRef])
+  }, [over, endRef])
 
   return (
     <div
