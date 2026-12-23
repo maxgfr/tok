@@ -4,7 +4,7 @@ import 'fake-indexeddb/auto'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { clearAll, getVideoChunks, listVideoKeys, saveSession } from '../store/db.ts'
 import { fakeLocks } from '../test/locks.ts'
-import { holdRecordings } from './hold.ts'
+import { holdFilms, holdRecordings } from './hold.ts'
 import {
   clearVideos,
   deleteVideo,
@@ -135,6 +135,21 @@ test('the recordings of a session a tab still holds are not cleaned away', async
     release()
     await new Promise((r) => setTimeout(r, 0))
     expect(await pruneOrphanRecordings()).toBe(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('a session taken up again also holds the films made before it was cut short', async () => {
+  await recordedLongAgo(['before-1.webm', 'now-1.webm', 'other-1.webm'])
+  vi.stubGlobal('navigator', { locks: fakeLocks() })
+  try {
+    const release = holdFilms({ id: 'now', videos: [ref('before-1.webm'), ref('now-1.webm')] })
+    expect(await pruneOrphanRecordings()).toBe(1)
+    expect((await listVideoKeys()).sort()).toEqual(['before-1.webm', 'now-1.webm'])
+    release()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(await pruneOrphanRecordings()).toBe(2)
   } finally {
     vi.unstubAllGlobals()
   }

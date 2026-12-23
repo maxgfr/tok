@@ -3,7 +3,7 @@ import { BottomNav } from './components/BottomNav.tsx'
 import { ScreenBoundary } from './components/ScreenBoundary.tsx'
 import { UnfinishedNotice } from './components/UnfinishedNotice.tsx'
 import { UpdatePrompt } from './components/UpdatePrompt.tsx'
-import { holdRecordings } from '../record/hold.ts'
+import { holdFilms } from '../record/hold.ts'
 import { saveSession, type SessionRecord, type VideoRef } from '../store/db.ts'
 import { DEFAULT_CONFIG, type LiveConfig } from './config.ts'
 import { plural } from './format.ts'
@@ -75,13 +75,13 @@ export function App() {
   }, [thrown, route.name])
 
   // Meanwhile no other tab may clean its recordings away.
-  useEffect(() => (thrown ? holdRecordings(thrown.session.id) : undefined), [thrown])
+  useEffect(() => (thrown ? holdFilms(thrown.session) : undefined), [thrown])
 
   // Sessions left without End that the storage refused: they and their recordings wait here, on
   // any screen, for another try.
   const [unsaved, setUnsaved] = useState<SessionNotSaved[]>([])
   useEffect(() => {
-    const releases = unsaved.map(({ session }) => holdRecordings(session.id))
+    const releases = unsaved.map(({ session }) => holdFilms(session))
     return () => {
       for (const release of releases) release()
     }
