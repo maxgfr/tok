@@ -662,8 +662,14 @@ export async function importAll(value: unknown): Promise<ImportResult> {
     // Nor is a session that was being played there one to take up again here.
     const { videos: _theirs, live: _live, ...rest } = session
     const local = mine[i]
-    if (local && !same(local.rallies, rest.rallies)) replaced += 1
-    return local?.videos ? { ...rest, videos: local.videos } : rest
+    const changed = !!local && !same(local.rallies, rest.rallies)
+    if (changed) replaced += 1
+    return {
+      ...rest,
+      ...(local?.videos ? { videos: local.videos } : {}),
+      // One cut short here, and the same in the file: it can still be taken up again.
+      ...(local?.live && !changed ? { live: local.live } : {}),
+    }
   })
   await Promise.all([
     ...written.flatMap((session) => [

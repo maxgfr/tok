@@ -260,3 +260,9 @@ test('the films made before a session was cut short are held while it goes on', 
     expect((await locks.query()).held.map((l) => l.name)).toContain('tok-film:earlier'),
   )
 })
+
+test('a backup imported where it was made leaves the unfinished session to go on with', async () => {
+  await saveSession(played('m', 1000))
+  await importAll(await exportAll())
+  expect(await getSession('m')).toEqual(played('m', 1000))
+})
