@@ -248,3 +248,15 @@ test('a film cut short ends with the last rally played before', async () => {
     expect((await listSessions())[0]?.videos).toEqual([{ ...film, endedAt: 1000 }]),
   )
 })
+
+test('the films made before a session was cut short are held while it goes on', async () => {
+  const locks = fakeLocks()
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
+  const user = userEvent.setup()
+  await saveSession({ ...played('m', 1000), videos: [film] })
+  render(<App />)
+  await user.click((await offer()).getByRole('button', { name: 'Keep playing' }))
+  await waitFor(async () =>
+    expect((await locks.query()).held.map((l) => l.name)).toContain('tok-film:earlier'),
+  )
+})
