@@ -4,7 +4,7 @@ import { ScreenBoundary } from './components/ScreenBoundary.tsx'
 import { UnfinishedNotice } from './components/UnfinishedNotice.tsx'
 import { UpdatePrompt } from './components/UpdatePrompt.tsx'
 import { holdFilms } from '../record/hold.ts'
-import { saveSession, type SessionRecord, type VideoRef } from '../store/db.ts'
+import { getSession, saveSession, type SessionRecord, type VideoRef } from '../store/db.ts'
 import { DEFAULT_CONFIG, type LiveConfig } from './config.ts'
 import { plural } from './format.ts'
 import { go, useRoute } from './router.ts'
@@ -169,7 +169,16 @@ function NotSavedNotice({ failure, onDone }: { failure: SessionNotSaved; onDone:
     )
   }
   const giveUp = () => {
-    dropVideos(failure.session.videos ?? [])
+    const { id, videos = [] } = failure.session
+    getSession(id).then(
+      // What was saved of it while it was played stays in History, with its film.
+      (saved) => {
+        const kept = new Set(saved?.videos?.map(({ file }) => file))
+        dropVideos(videos.filter(({ file }) => !kept.has(file)))
+      },
+      // Not known: the next launch clears the recordings no session points to.
+      () => {},
+    )
     onDone()
   }
   return (

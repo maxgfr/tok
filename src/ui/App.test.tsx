@@ -2,7 +2,14 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { clearSelfNoise, isSelfNoise } from '../device/selfNoise.ts'
-import { clearAll, listSessions, saveSession, setSetting } from '../store/db.ts'
+import {
+  clearAll,
+  getVideoBlob,
+  listSessions,
+  putVideoBlob,
+  saveSession,
+  setSetting,
+} from '../store/db.ts'
 import { fakeLocks } from '../test/locks.ts'
 import { App } from './App.tsx'
 
@@ -387,4 +394,48 @@ test('a session left while the storage is full waits for another try', async () 
   const [session] = await listSessions()
   expect(session?.rallies[0]?.hits).toHaveLength(3)
   expect(session?.endedAt).not.toBeNull()
+})
+
+test('a session given up while the storage is full keeps the film of what was saved', async () => {
+  const film = {
+    file: 'x-1.mp4',
+    store: 'idb' as const,
+    mimeType: 'video/mp4',
+    startedAt: 1,
+    bytes: 5,
+  }
+  await saveSession({
+    id: 'x',
+    sportId: 'table-tennis',
+    mode: 'rally',
+    startedAt: 1000,
+    endedAt: null,
+    sensors: [],
+    rallies: [{ startedAt: 1000, endedAt: 2000, hits: [], endReason: 'manual', count: 4 }],
+    match: null,
+    videos: [film],
+    live: { input: 'manual' },
+  })
+  await putVideoBlob(film.file, new Blob(['video']))
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: 'Keep playing' }))
+  await screen.findByRole('button', { name: /add a hit/i })
+  await waitFor(async () => expect((await listSessions())[0]?.live).toBeDefined())
+
+  const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError')
+  })
+  try {
+    act(() => {
+      window.location.hash = '#/history'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await user.click(await screen.findByRole('button', { name: 'Forget it' }))
+  } finally {
+    full.mockRestore()
+  }
+  await new Promise((r) => setTimeout(r, 100))
+  expect((await listSessions())[0]?.videos?.[0]?.file).toBe(film.file)
+  expect(await getVideoBlob(film.file)).toBeDefined()
 })
