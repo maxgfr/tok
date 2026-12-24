@@ -393,30 +393,26 @@ export function useLiveSession(
     [],
   )
 
-  // A page in the background can be closed without another word: the rally in
-  // progress is saved as it stands when the page is hidden, and taken out
-  // again if the player comes back to it.
+  // A page in the background can be closed without another word: the rally in progress is saved
+  // as it stands when the page is hidden. Back on screen it stays in the store, marked open, with
+  // what other tabs did meanwhile: nothing would write it again before the next hit.
   const checkpoint = useLatest(() => {
+    if (document.visibilityState !== 'hidden') {
+      persist.current()
+      return
+    }
     if (finishing.current) return
-    const hidden = document.visibilityState === 'hidden'
-    const rallies = hidden ? ralliesNow() : state.rallies
+    const rallies = ralliesNow()
     if (rallies.length === 0) {
       if (savedOnce.current) void deleteSession(id).catch(() => {})
       return
     }
     savedOnce.current = true
-    let session = record(null, rallies, hidden ? openSince : undefined)
-    let saving: Promise<unknown>
-    if (hidden) {
-      // Being closed, the page has no time to read first: it goes by what it last read.
-      session = withChangesElsewhere(session, stored.current, seen)
-      if (session.rallies.length === 0) return
-      saving = saveSession(session)
-    } else {
-      // Back on screen, it reads what other tabs did meanwhile.
-      saving = savePlay(session)
-    }
-    saving.catch(() => setSaveFailed(true))
+    // The page may be closing, with no time to read first: it goes by what it last read.
+    const session = withChangesElsewhere(record(null, rallies, openSince), stored.current, seen)
+    if (session.rallies.length === 0) return
+    openSaved.current = inRally
+    saveSession(session).catch(() => setSaveFailed(true))
   })
   useEffect(() => {
     const save = () => checkpoint.current()

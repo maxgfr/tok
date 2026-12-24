@@ -390,9 +390,12 @@ test('a rally in progress is kept when the page is hidden, and closed there', as
     act(() => show('hidden'))
     await waitFor(async () => expect(await kept()).toEqual([4]))
 
-    // Back on the page the rally is still going: it is not a finished one in History.
+    // Back on the page the rally is still going: marked open, it is not a finished one in
+    // History, and it stays there in case the page goes before the next hit.
     act(() => show('visible'))
-    await waitFor(async () => expect(await kept()).toBeNull())
+    await new Promise((done) => setTimeout(done, 100))
+    expect(await kept()).toEqual([4])
+    expect((await getSession(result.current.id))?.live?.open).toBeDefined()
     expect(result.current.count).toBe(4)
     act(() => {
       result.current.tap()
