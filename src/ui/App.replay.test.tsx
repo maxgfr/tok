@@ -62,3 +62,14 @@ test('opening the replay of another session starts at its own first part', async
   await user.click(screen.getByRole('button', { name: 'Share' }))
   expect(shared.map((f) => f.size)).toEqual(['long film'.length])
 })
+
+test('tapping the part already shown leaves it playing', async () => {
+  await saveSession(filmed('a', 2))
+  const user = userEvent.setup()
+  window.location.hash = '#/replay/a'
+  render(<App />)
+  const share = await screen.findByRole('button', { name: 'Share' })
+  await vi.waitFor(() => expect(share).toHaveProperty('disabled', false))
+  await user.click(screen.getByRole('tab', { name: 'Part 1' }))
+  await vi.waitFor(() => expect(share).toHaveProperty('disabled', false))
+})

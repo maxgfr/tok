@@ -182,6 +182,8 @@ export function Replay({ id }: { id: string }) {
               role="tab"
               aria-selected={i === part}
               onClick={() => {
+                // The one on screen would be taken away, and not read again.
+                if (i === part) return
                 setBlob(undefined)
                 setUrl(null)
                 setPart(i)
