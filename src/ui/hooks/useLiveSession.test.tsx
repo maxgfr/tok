@@ -524,3 +524,21 @@ test('a rally in progress is saved as it is played, and leaves with it when thro
   act(() => result.current.restartRally())
   await waitFor(async () => expect(await kept()).toBeNull(), { timeout: 4000 })
 })
+
+test('in table tennis, Undo takes back a hit and not one of its two sounds', async () => {
+  const config = { ...DEFAULT_CONFIG, sportId: 'table-tennis' as const, input: 'auto' as const }
+  const { result } = renderHook(() => useLiveSession(config, ['audio']))
+  const start = Date.now()
+  act(() => {
+    // A serve, a return and the first sound of the next one.
+    for (const t of [0, 200, 600, 800, 1200]) {
+      result.current.sense({ t: start - 2000 + t, sources: ['audio'], confidence: 1 })
+    }
+  })
+  expect(result.current.count).toBe(2)
+  act(() => result.current.undoHit())
+  expect(result.current.count).toBe(1)
+  act(() => result.current.undoHit())
+  expect(result.current.count).toBe(0)
+  expect(result.current.inRally).toBe(false)
+})

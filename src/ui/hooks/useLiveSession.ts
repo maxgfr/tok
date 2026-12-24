@@ -516,7 +516,14 @@ export function useLiveSession(
     dispatch,
     tap,
     sense,
-    undoHit: () => dispatch({ type: 'undo' }),
+    undoHit: () => {
+      // In table tennis a hit is two sounds: as many go as it takes for the count to go down.
+      for (let left = current.length; left > 0;) {
+        dispatch({ type: 'undo' })
+        left -= 1
+        if (countHits(current.slice(0, left), preset.soundsPerHit) < count) break
+      }
+    },
     endRally: () => dispatch({ type: 'end', t: now(), reason: 'manual' }),
     restartRally: () => {
       setVerdict(null)
