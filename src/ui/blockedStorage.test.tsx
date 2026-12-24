@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { App } from './App.tsx'
+import { Replay } from './screens/Replay.tsx'
 import { SessionDetail } from './screens/SessionDetail.tsx'
 
 // A browser set to block site data: every open is refused, for this whole file
@@ -24,11 +25,14 @@ test('with no storage at all, a rally can still be counted, and tok says it is n
   expect((await screen.findByRole('alert')).textContent).toMatch(/could not save/i)
 })
 
-test('with no storage at all, History and a session say so instead of staying blank', async () => {
+test('with no storage at all, History, a session and its replay say so instead of staying blank', async () => {
   window.location.hash = '#/history'
   const { unmount } = render(<App />)
   expect((await screen.findByRole('alert')).textContent).toMatch(/blocks site data/i)
   unmount()
-  render(<SessionDetail id="x" />)
+  const detail = render(<SessionDetail id="x" />)
+  expect((await screen.findByRole('alert')).textContent).toMatch(/blocks site data/i)
+  detail.unmount()
+  render(<Replay id="x" />)
   expect((await screen.findByRole('alert')).textContent).toMatch(/blocks site data/i)
 })

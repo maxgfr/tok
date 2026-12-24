@@ -10,6 +10,7 @@ vi.mock('../../record/clip.ts', () => ({
   exportClip: vi.fn(async () => new Blob(['clip'], { type: 'video/mp4' })),
 }))
 
+const { readVideo } = await import('../../record/videoStore.ts')
 const { Replay } = await import('./Replay.tsx')
 
 const hit = (t: number) => ({ t, sources: ['audio' as const], confidence: 1 })
@@ -86,4 +87,10 @@ test('the saved file is named after the day it was played, in local time', async
   const d = new Date(session.startedAt)
   const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   expect(save.getAttribute('download')).toBe(`tok-beach-rackets-${day}.mp4`)
+})
+
+test('a recording the storage fails to read says so', async () => {
+  vi.mocked(readVideo).mockRejectedValueOnce(new DOMException('failed', 'UnknownError'))
+  render(<Replay id="s1" />)
+  await screen.findByText(/this recording could not be read/i)
 })

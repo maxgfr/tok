@@ -6,10 +6,12 @@ import { chapters, type Chapter } from '../../record/chapters.ts'
 import { readVideo } from '../../record/videoStore.ts'
 import { chaptersVtt } from '../../record/vtt.ts'
 import { getSession, type SessionRecord } from '../../store/db.ts'
+import { StorageBlocked } from '../components/StorageBlocked.tsx'
 import { clock, fmtDate } from '../format.ts'
 
 export function Replay({ id }: { id: string }) {
   const [session, setSession] = useState<SessionRecord | null | undefined>(undefined)
+  const [blocked, setBlocked] = useState(false)
   const [part, setPart] = useState(0)
   const [blob, setBlob] = useState<Blob | null | undefined>(undefined)
   const [message, setMessage] = useState<string | null>(null)
@@ -21,7 +23,10 @@ export function Replay({ id }: { id: string }) {
   const player = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
-    void getSession(id).then((s) => setSession(s ?? null))
+    getSession(id).then(
+      (s) => setSession(s ?? null),
+      () => setBlocked(true),
+    )
   }, [id])
 
   // Object URLs are made in effects, where their cleanup is sure to run: a memo
@@ -32,11 +37,13 @@ export function Replay({ id }: { id: string }) {
   useEffect(() => {
     if (!ref) return
     let alive = true
-    void readVideo(ref).then((b) => {
-      if (!alive) return
-      setBlob(b)
-      setUrl(b ? URL.createObjectURL(b) : null)
-    })
+    void readVideo(ref)
+      .catch(() => null)
+      .then((b) => {
+        if (!alive) return
+        setBlob(b)
+        setUrl(b ? URL.createObjectURL(b) : null)
+      })
     return () => {
       alive = false
     }
@@ -72,6 +79,7 @@ export function Replay({ id }: { id: string }) {
     }
   }, [vtt, url])
 
+  if (blocked) return <StorageBlocked />
   if (session === undefined) return <main className="flex-1" />
   if (!session || !session.videos?.length) {
     return (
