@@ -54,13 +54,10 @@ export function Replay({ id }: { id: string }) {
 
   const marks = useMemo(() => {
     if (!session || !ref) return []
-    return chapters(
-      session.rallies,
-      ref.startedAt,
-      sport(session.sportId).soundsPerHit,
-      ref.endedAt,
-    )
-  }, [session, ref])
+    // Cut short by a crash it does not say when it ended: before the next one, at least.
+    const endedAt = ref.endedAt ?? session.videos?.[part + 1]?.startedAt
+    return chapters(session.rallies, ref.startedAt, sport(session.sportId).soundsPerHit, endedAt)
+  }, [session, ref, part])
 
   // Captions name each rally as it plays.
   const vtt = useMemo(

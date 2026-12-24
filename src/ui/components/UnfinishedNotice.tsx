@@ -19,6 +19,17 @@ function closed({ live: _live, ...session }: SessionRecord): SessionRecord {
   return { ...session, endedAt: session.rallies.at(-1)?.endedAt ?? session.startedAt }
 }
 
+/**
+ * Its last film was cut short with it, and does not say when it ended: the
+ * rallies played from now on are not in it.
+ */
+function withFilmEnded(session: SessionRecord): SessionRecord {
+  const film = session.videos?.at(-1)
+  if (!film || film.endedAt !== undefined) return session
+  const endedAt = Math.max(film.startedAt, session.rallies.at(-1)?.endedAt ?? 0)
+  return { ...session, videos: [...session.videos!.slice(0, -1), { ...film, endedAt }] }
+}
+
 /** A session was cut short: go on with it, end it as it stands, or delete it. */
 export function UnfinishedNotice({ session, onResume, onThrownAway }: Props) {
   const [problem, setProblem] = useState<'failed' | 'elsewhere' | null>(null)
@@ -43,7 +54,7 @@ export function UnfinishedNotice({ session, onResume, onThrownAway }: Props) {
     if (session.live?.input === 'auto') void primeMotion()
     // Under a new id: a tab that still has the old one can no longer write over this session, and
     // the films to come do not take the names of those already made.
-    void take((s) => ({ ...s, id: crypto.randomUUID() }), onResume)
+    void take((s) => ({ ...withFilmEnded(s), id: crypto.randomUUID() }), onResume)
   }
   const end = () => void take(closed, ({ id }) => go(`/history/${encodeURIComponent(id)}`))
   const discard = () =>

@@ -73,3 +73,24 @@ test('tapping the part already shown leaves it playing', async () => {
   await user.click(screen.getByRole('tab', { name: 'Part 1' }))
   await vi.waitFor(() => expect(share).toHaveProperty('disabled', false))
 })
+
+test('a part cut short by a crash does not list the rallies of the next one', async () => {
+  const session = filmed('a', 2)
+  const rally = (startedAt: number, count: number) => ({
+    startedAt,
+    endedAt: startedAt + 1000,
+    hits: [],
+    endReason: 'manual' as const,
+    count,
+  })
+  session.rallies = [rally(2000, 4), rally(12_000, 9)]
+  session.videos![1]!.startedAt = 11_000
+  await saveSession(session)
+  const user = userEvent.setup()
+  window.location.hash = '#/replay/a'
+  render(<App />)
+  await screen.findByRole('button', { name: 'Best rally — 4' })
+  expect(screen.queryByRole('button', { name: /jump to rally 2/i })).toBeNull()
+  await user.click(screen.getByRole('tab', { name: 'Part 2' }))
+  await screen.findByRole('button', { name: 'Best rally — 9' })
+})

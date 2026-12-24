@@ -11,6 +11,7 @@ import {
   saveSession,
   setSetting,
   type SessionRecord,
+  type VideoRef,
 } from '../store/db.ts'
 import { fakeLocks } from '../test/locks.ts'
 import { App } from './App.tsx'
@@ -228,4 +229,22 @@ test('a backup made during a session does not offer it on the phone it is import
   await clearAll()
   await importAll(file)
   expect((await getSession('m'))?.live).toBeUndefined()
+})
+
+const film: VideoRef = {
+  file: 'earlier-1.mp4',
+  store: 'idb',
+  mimeType: 'video/mp4',
+  startedAt: 500,
+  bytes: 5,
+}
+
+test('a film cut short ends with the last rally played before', async () => {
+  const user = userEvent.setup()
+  await saveSession({ ...played('m', 1000), videos: [film] })
+  render(<App />)
+  await user.click((await offer()).getByRole('button', { name: 'Keep playing' }))
+  await waitFor(async () =>
+    expect((await listSessions())[0]?.videos).toEqual([{ ...film, endedAt: 1000 }]),
+  )
 })
