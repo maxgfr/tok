@@ -4,7 +4,10 @@ import { beforeEach, expect, test } from 'vitest'
 import {
   clearAll,
   getSession,
+  getVideoBlob,
+  putVideoBlob,
   saveSession,
+  takeUnfinished,
   updateSession,
   type SessionRecord,
 } from '../../store/db.ts'
@@ -161,4 +164,24 @@ test('a session whose film could not be saved to the end says so', async () => {
   render(<SessionDetail id="s2" />)
   await screen.findByText(/the film could not be saved/i)
   expect(screen.queryByRole('link', { name: /watch the replay/i })).toBeNull()
+})
+
+test('a session taken up again in another tab keeps its film when it is deleted here', async () => {
+  const film = {
+    file: 's1-1.mp4',
+    store: 'idb' as const,
+    mimeType: 'video/mp4',
+    startedAt: 1000,
+    bytes: 5,
+  }
+  await saveSession({ ...session, endedAt: null, videos: [film], live: { input: 'manual' } })
+  await putVideoBlob(film.file, new Blob(['video']))
+  const user = userEvent.setup()
+  render(<SessionDetail id="s1" />)
+  await user.click(await screen.findByRole('button', { name: 'Delete session' }))
+  await takeUnfinished('s1', (s) => ({ ...s, id: 's2' }))
+  await user.click(screen.getByRole('button', { name: 'Delete for good' }))
+  await waitFor(() => expect(window.location.hash).toBe('#/history'))
+  expect((await getSession('s2'))?.videos).toEqual([film])
+  expect(await getVideoBlob(film.file)).toBeDefined()
 })

@@ -116,9 +116,13 @@ export function SessionDetail({ id }: { id: string }) {
 
   const remove = async () => {
     try {
-      // The session first: if that fails, its videos are still there.
-      await deleteSession(session.id)
-      await Promise.all((session.videos ?? []).map(deleteVideo))
+      // No longer there: another tab deleted it, or goes on with it under another id, films included.
+      const there = await getSession(session.id)
+      if (there) {
+        // The session first: if that fails, its videos are still there.
+        await deleteSession(session.id)
+        await Promise.all((there.videos ?? []).map(deleteVideo))
+      }
     } catch {
       setDeleteFailed(true)
       return
